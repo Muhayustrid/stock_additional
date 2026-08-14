@@ -31,3 +31,12 @@ Pre-commit is configured to use the following tools for checking and formatting 
 ### License
 
 mit
+
+## Shell release
+
+This release installs only the app and its module. It does not own runtime
+hooks, DocTypes, Custom Fields, migrations, or assets. Feature ownership moves
+in the coordinated cutover release.
+
+This shell requires ERPNext through `required_apps = ["erpnext"]`. It is tested
+with Frappe Framework `>=16.0.0,<17.0.0`.
