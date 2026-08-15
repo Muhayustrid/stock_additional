@@ -20,13 +20,9 @@ class TestStockCutoverPatch(IntegrationTestCase):
 			"[post_model_sync]\n",
 		)
 
+	@patch("stock_additional.patches.v1_0.assert_stock_cutover_ready.preflight.assert_clean")
 	@patch(
-		"stock_additional.patches.v1_0.assert_stock_cutover_ready."
-		"preflight.assert_clean"
-	)
-	@patch(
-		"stock_additional.patches.v1_0.assert_stock_cutover_ready."
-		"preflight.run",
+		"stock_additional.patches.v1_0.assert_stock_cutover_ready.preflight.run",
 		return_value={"phase": "staged_upgrade"},
 	)
 	def test_execute_checks_staged_upgrade_contract(self, run, assert_clean):
@@ -38,13 +34,11 @@ class TestStockCutoverPatch(IntegrationTestCase):
 		)
 
 	@patch(
-		"stock_additional.patches.v1_0.assert_stock_cutover_ready."
-		"preflight.run",
+		"stock_additional.patches.v1_0.assert_stock_cutover_ready.preflight.run",
 		return_value={"phase": "staged_upgrade"},
 	)
 	@patch(
-		"stock_additional.patches.v1_0.assert_stock_cutover_ready."
-		"preflight.assert_clean",
+		"stock_additional.patches.v1_0.assert_stock_cutover_ready.preflight.assert_clean",
 		side_effect=frappe.ValidationError("blocked"),
 	)
 	def test_execute_propagates_preflight_assertion_failure(self, assert_clean, run):
@@ -55,10 +49,7 @@ class TestStockCutoverPatch(IntegrationTestCase):
 			phase="staged_upgrade",
 		)
 
-	@patch(
-		"stock_additional.patches.v1_0.assert_stock_cutover_ready."
-		"preflight.assert_clean"
-	)
+	@patch("stock_additional.patches.v1_0.assert_stock_cutover_ready.preflight.assert_clean")
 	@patch("stock_additional.patches.v1_0.assert_stock_cutover_ready.preflight.run")
 	def test_execute_is_idempotent_and_read_only(self, run, assert_clean):
 		reports = [
