@@ -11,6 +11,23 @@ app_license = "mit"
 required_apps = ["erpnext"]
 before_install = "stock_additional.install.before_install"
 
+override_whitelisted_methods = {
+	"erpnext.stock.utils.scan_barcode": "stock_additional.overrides.barcode_scanner.custom_scan_barcode",
+}
+
+doc_events = {
+	"Item": {
+		"validate": "stock_additional.uom.validate_item_custom_uom",
+	},
+}
+
+fixtures = [
+	{
+		"dt": "Custom Field",
+		"filters": [["name", "=", "Item-custom_default_uom_warehouse"]],
+	},
+]
+
 # Each item in the list will be shown as an app in the apps page
 # add_to_apps_screen = [
 # 	{

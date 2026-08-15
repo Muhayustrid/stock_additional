@@ -1,3 +1,4 @@
 [pre_model_sync]
+stock_additional.patches.v1_0.assert_stock_cutover_ready
 
 [post_model_sync]
