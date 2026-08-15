@@ -5,6 +5,11 @@ import frappe
 from frappe.tests import IntegrationTestCase
 
 from stock_additional.overrides.barcode_scanner import custom_scan_barcode
+from stock_additional.tests import fixtures
+
+# This class fully mocks the resolver and the core scanner, so nothing here
+# reaches the database — these names are arbitrary labels, not records.
+STUB_CUSTOM_UOM = "Carton"
 
 
 class TestCustomScanBarcode(unittest.TestCase):
@@ -62,7 +67,7 @@ class TestCustomScanBarcode(unittest.TestCase):
 			"extra_meta": "preserved",
 		}
 		core_scan.return_value = core_result
-		resolve.return_value = type("Resolved", (), {"uom": "Carton", "conversion_factor": 1000.0})()
+		resolve.return_value = type("Resolved", (), {"uom": STUB_CUSTOM_UOM, "conversion_factor": 1000.0})()
 
 		result = custom_scan_barcode("BATCH-1")
 
@@ -73,7 +78,7 @@ class TestCustomScanBarcode(unittest.TestCase):
 				"batch_no": "BATCH-1",
 				"warehouse": "Stores - C",
 				"extra_meta": "preserved",
-				"uom": "Carton",
+				"uom": STUB_CUSTOM_UOM,
 				"conversion_factor": 1000.0,
 			},
 		)
@@ -99,8 +104,8 @@ class TestBatchScanIntegration(IntegrationTestCase):
 	def setUp(self):
 		super().setUp()
 		self._scan_values = []
-		self._ensure_uom("Gram")
-		self._ensure_uom("Carton")
+		self.stock_uom = fixtures.base_uom()
+		self.custom_uom = fixtures.custom_uom()
 
 		self.item_code = f"TEST-SCAN-ITEM-{frappe.generate_hash(length=10)}"
 		self.item = frappe.get_doc(
@@ -108,14 +113,14 @@ class TestBatchScanIntegration(IntegrationTestCase):
 				"doctype": "Item",
 				"item_code": self.item_code,
 				"item_name": self.item_code,
-				"item_group": "Products",
-				"stock_uom": "Gram",
+				"item_group": fixtures.item_group(),
+				"stock_uom": self.stock_uom,
 				"has_batch_no": 1,
 				"create_new_batch": 1,
-				"custom_default_uom_warehouse": "Carton",
+				"custom_default_uom_warehouse": self.custom_uom,
 				"uoms": [
-					{"uom": "Gram", "conversion_factor": 1.0},
-					{"uom": "Carton", "conversion_factor": 1000.0},
+					{"uom": self.stock_uom, "conversion_factor": 1.0},
+					{"uom": self.custom_uom, "conversion_factor": 1000.0},
 				],
 			}
 		)
@@ -140,7 +145,7 @@ class TestBatchScanIntegration(IntegrationTestCase):
 		data = custom_scan_barcode(self.batch.name)
 		self.assertEqual(data["batch_no"], self.batch.name)
 		self.assertEqual(data["item_code"], self.item_code)
-		self.assertEqual(data["uom"], "Carton")
+		self.assertEqual(data["uom"], self.custom_uom)
 		self.assertEqual(data["conversion_factor"], 1000.0)
 
 	def test_empty_custom_uom_passes_core_result_through(self):
@@ -154,7 +159,7 @@ class TestBatchScanIntegration(IntegrationTestCase):
 		self.assertNotIn("conversion_factor", data)
 
 	def test_stock_uom_passes_core_result_through(self):
-		self._set_item_custom_uom("Gram")
+		self._set_item_custom_uom(self.stock_uom)
 
 		data = custom_scan_barcode(self.batch.name)
 
@@ -184,7 +189,7 @@ class TestBatchScanIntegration(IntegrationTestCase):
 	def test_missing_conversion_factor_raises_before_returning(self):
 		frappe.db.delete(
 			"UOM Conversion Detail",
-			{"parent": self.item_code, "parenttype": "Item", "uom": "Carton"},
+			{"parent": self.item_code, "parenttype": "Item", "uom": self.custom_uom},
 		)
 
 		with self.assertRaises(frappe.ValidationError):
@@ -219,15 +224,10 @@ class TestBatchScanIntegration(IntegrationTestCase):
 	def _set_conversion_factor(self, value):
 		row_name = frappe.db.get_value(
 			"UOM Conversion Detail",
-			{"parent": self.item_code, "parenttype": "Item", "uom": "Carton"},
+			{"parent": self.item_code, "parenttype": "Item", "uom": self.custom_uom},
 			"name",
 		)
 		frappe.db.set_value(
 			"UOM Conversion Detail", row_name, "conversion_factor", value, update_modified=False
 		)
 		frappe.cache().delete_value(f"erpnext:barcode_scan:{self.batch.name}")
-
-	@staticmethod
-	def _ensure_uom(uom_name):
-		if not frappe.db.exists("UOM", uom_name):
-			frappe.get_doc({"doctype": "UOM", "uom_name": uom_name}).insert(ignore_permissions=True)
