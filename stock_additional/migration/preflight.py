@@ -1,7 +1,6 @@
 import inspect
 import json
 from pathlib import Path
-
 from typing import Literal
 
 import frappe
@@ -25,7 +24,8 @@ def collect_invalid_custom_uom_items() -> list[dict]:
 	)
 
 	items = [
-		item for item in items
+		item
+		for item in items
 		if item.custom_default_uom_warehouse and item.custom_default_uom_warehouse != item.stock_uom
 	]
 
@@ -48,23 +48,27 @@ def collect_invalid_custom_uom_items() -> list[dict]:
 		custom_uom = item.custom_default_uom_warehouse
 		key = (item.name, custom_uom)
 		if key not in uom_map:
-			invalid.append({
-				"item_code": item.name,
-				"stock_uom": item.stock_uom,
-				"custom_uom": custom_uom,
-				"conversion_factor": 0.0,
-				"reason": "missing",
-			})
-		else:
-			factor = uom_map[key]
-			if factor <= 0:
-				invalid.append({
+			invalid.append(
+				{
 					"item_code": item.name,
 					"stock_uom": item.stock_uom,
 					"custom_uom": custom_uom,
-					"conversion_factor": factor,
-					"reason": "non_positive",
-				})
+					"conversion_factor": 0.0,
+					"reason": "missing",
+				}
+			)
+		else:
+			factor = uom_map[key]
+			if factor <= 0:
+				invalid.append(
+					{
+						"item_code": item.name,
+						"stock_uom": item.stock_uom,
+						"custom_uom": custom_uom,
+						"conversion_factor": factor,
+						"reason": "non_positive",
+					}
+				)
 
 	invalid.sort(key=lambda r: r["item_code"])
 	return invalid
@@ -112,33 +116,90 @@ def collect_custom_field_contract() -> dict:
 	}
 
 
+def _normalize_filter(condition) -> tuple | None:
+	"""Return ``(field, operator, value)`` for Frappe's legal simple-filter shapes.
+
+	``frappe/database/query.py`` accepts ``[field, value]``, ``[field, operator,
+	value]``, and the doctype-qualified ``[doctype, field, operator, value]``.
+	Returns ``None`` for anything else so the caller can fail closed rather than
+	silently treat an unreadable declaration as absent.
+	"""
+	if isinstance(condition, (list, tuple)):
+		if len(condition) == 4:
+			return condition[1], condition[2], condition[3]
+		if len(condition) == 3:
+			return condition[0], condition[1], condition[2]
+		if len(condition) == 2:
+			return condition[0], "=", condition[1]
+	return None
+
+
+def _filter_conditions(filters) -> list | None:
+	"""Flatten a fixture's ``filters`` into a list of conditions, or ``None``.
+
+	``None`` means the shape was not recognized; the caller fails closed.
+	"""
+	if isinstance(filters, dict):
+		conditions = []
+		for field, value in filters.items():
+			if isinstance(value, (list, tuple)) and len(value) == 2:
+				conditions.append((field, value[0], value[1]))
+			else:
+				conditions.append((field, "=", value))
+		return conditions
+	if isinstance(filters, (list, tuple)):
+		return list(filters)
+	return None
+
+
+def _selects_target_field(filters, target_fieldname: str) -> bool:
+	"""Whether a fixture's filters can select the field this cutover owns.
+
+	Unrecognized shapes return ``True``: an ownership gate must not report clean
+	because it could not parse a declaration.
+	"""
+	conditions = _filter_conditions(filters)
+	if conditions is None:
+		return True
+	for condition in conditions:
+		parsed = _normalize_filter(condition)
+		if parsed is None:
+			return True
+		field, operator, value = parsed
+		if not isinstance(operator, str):
+			return True
+		if field not in {"name", "fieldname"} or operator.lower() not in {"=", "in"}:
+			continue
+		values = value if operator.lower() == "in" and isinstance(value, (list, tuple, set)) else [value]
+		if (field == "name" and CUSTOM_FIELD_NAME in values) or (
+			field == "fieldname" and target_fieldname in values
+		):
+			return True
+	return False
+
+
 def _collect_fixture_owners() -> list[str]:
 	owners = set()
 	target_fieldname = CUSTOM_FIELD_NAME.split("-", 1)[-1]
 	for app in frappe.get_installed_apps():
 		try:
 			hooks = frappe.get_hooks(app_name=app)
-			for fixture in hooks.get("fixtures", []) or []:
-				if fixture == "Custom Field":
-					owners.add(app)
-					continue
-				if not isinstance(fixture, dict) or fixture.get("dt") != "Custom Field":
-					continue
-				filters = fixture.get("filters")
-				if not filters:
-					owners.add(app)
-					continue
-				for field, operator, value in filters:
-					if field not in {"name", "fieldname"} or operator not in {"=", "in"}:
-						continue
-					values = value if operator == "in" and isinstance(value, (list, tuple, set)) else [value]
-					if (field == "name" and CUSTOM_FIELD_NAME in values) or (
-						field == "fieldname" and target_fieldname in values
-					):
-						owners.add(app)
-						break
 		except Exception:
-			pass
+			# Hooks unreadable: claim ownership rather than report a clean gate.
+			owners.add(app)
+			continue
+		for fixture in hooks.get("fixtures", []) or []:
+			if fixture == "Custom Field":
+				owners.add(app)
+				continue
+			if not isinstance(fixture, dict) or fixture.get("dt") != "Custom Field":
+				continue
+			filters = fixture.get("filters") or fixture.get("or_filters")
+			if not filters:
+				owners.add(app)
+				continue
+			if _selects_target_field(filters, target_fieldname):
+				owners.add(app)
 	return sorted(owners)
 
 
@@ -172,12 +233,14 @@ def collect_legacy_references() -> list[dict]:
 					fields=["name"],
 				)
 				for r in rows:
-					references.append({
-						"kind": script_type,
-						"name": r["name"] if isinstance(r, dict) else r.name,
-						"field": content_field,
-						"path": path,
-					})
+					references.append(
+						{
+							"kind": script_type,
+							"name": r["name"] if isinstance(r, dict) else r.name,
+							"field": content_field,
+							"path": path,
+						}
+					)
 
 	references.sort(key=lambda r: (r["kind"], r["name"], r["path"]))
 	return references
@@ -186,7 +249,9 @@ def collect_legacy_references() -> list[dict]:
 def _check_signature_match() -> bool:
 	try:
 		from erpnext.stock.utils import scan_barcode as core_fn
+
 		from stock_additional.overrides.barcode_scanner import custom_scan_barcode as stock_fn
+
 		return tuple(inspect.signature(stock_fn).parameters.items()) == tuple(
 			inspect.signature(core_fn).parameters.items()
 		)
@@ -263,10 +328,14 @@ def assert_clean(report: dict, phase: str = "final") -> None:
 
 	lr = report.get("legacy_references", {})
 	if not lr.get("ok"):
-		failures.append(f"Unsupported legacy references found ({len(lr.get('references', []))}): {lr.get('references')}")
+		failures.append(
+			f"Unsupported legacy references found ({len(lr.get('references', []))}): {lr.get('references')}"
+		)
 
 	if failures:
-		raise frappe.ValidationError(f"Stock preflight assertion failed for phase '{phase}':\n" + "\n".join(failures))
+		raise frappe.ValidationError(
+			f"Stock preflight assertion failed for phase '{phase}':\n" + "\n".join(failures)
+		)
 
 
 def check(phase: Literal["staged_upgrade", "final"] = "final") -> dict:
