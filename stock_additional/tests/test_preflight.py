@@ -4,6 +4,7 @@ import frappe
 from frappe.tests import IntegrationTestCase
 
 from stock_additional.migration import preflight
+from stock_additional.tests import fixtures
 
 BAKERY_SCANNER = "bakery_manufacturing.overrides.barcode_scanner.custom_scan_barcode"
 STOCK_SCANNER = "stock_additional.overrides.barcode_scanner.custom_scan_barcode"
@@ -266,8 +267,8 @@ class TestStockPreflightExecution(IntegrationTestCase):
 				"doctype": "Item",
 				"item_code": item_code,
 				"item_name": item_code,
-				"item_group": "Products",
-				"stock_uom": "Nos",
+				"item_group": fixtures.item_group(),
+				"stock_uom": fixtures.base_uom(),
 			}
 		).insert(ignore_permissions=True)
 
