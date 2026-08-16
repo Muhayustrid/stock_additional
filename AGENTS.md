@@ -1,0 +1,240 @@
+# Stock Additional — Repository Rules
+
+Read this file before changing this repository. It applies to the entire `stock_additional` app and
+overrides skills. It records persistent policy and invariants, not progress.
+
+For the current state of the cross-app extraction project — active task, blockers, what is
+deliberately unfinished — read the checkpoint instead:
+`../roti_ropi_pos/PROJECT_STATE.md`.
+
+## Canonical authorities
+
+Resolve questions in this order. When two disagree, report the disagreement rather than choosing
+silently.
+
+| Authority | Path | Use for |
+| --- | --- | --- |
+| Extraction design (binding) | `../roti_ropi_pos/docs/superpowers/specs/2026-08-14-app-ownership-extraction-design.md` | Architecture, target ownership, non-goals |
+| This app's cutover plan | `../roti_ropi_pos/docs/superpowers/plans/2026-08-14-stock-additional-cutover.md` | Task sequencing and rationale (Phase 1, closed) |
+| Execution ledger | `../roti_ropi_pos/.superpowers/sdd/2026-08-14-stock-additional-cutover/progress.md` | Rulings, measured evidence, task completion history |
+| Resume checkpoint | `../roti_ropi_pos/PROJECT_STATE.md` | Current state and the next action |
+
+These files live under `roti_ropi_pos` today. That is accepted; a separate task will rehome them.
+Installed Frappe and ERPNext source, plus executable tests, outrank all four on framework behaviour.
+
+## Communication and change control
+
+- Communicate with the user in Indonesian. Write code, comments, docstrings, test names, technical
+  Markdown, and commit messages in English.
+- Preserve unrelated user changes. Never revert, stage, or clean work you did not create.
+- Do not commit, push, tag, deploy, modify business data, run destructive cleanup, or begin a later
+  project phase without the applicable explicit authorization.
+- Authorization is task-specific and site-specific. A grant for one task or one site never
+  generalizes to another.
+- Never claim completion without fresh command output and a review of the intended diff.
+
+## What this repository owns
+
+- `Item.custom_default_uom_warehouse` — the single Custom Field this app owns.
+- The effective `erpnext.stock.utils.scan_barcode` override.
+- Custom-UOM resolution and conversion-factor validation, including batch default-UOM resolution.
+- The `Item` validation hook that enforces the same rule at save time.
+- Its own fixture, migration preflight, patch, and tests.
+
+## What this repository does not own
+
+- Manufacturing behaviour, including Manufacture Stock Entry batch-quantity synchronization. That
+  stays with `bakery_manufacturing`.
+- Any selling feature: Price Group and its child DocTypes, walk-in selling, POS past orders.
+- Any Workspace, Workspace Sidebar, or Desk navigation artifact. This app ships none.
+- The Mobile POS API, its authorization model, its DTOs, and its error codes. Those belong to
+  `roti_ropi_pos` alone.
+- Any DocType of its own. Introducing one is an architecture change and needs approval.
+
+## The fail-closed barcode contract
+
+This is the behavioural core of the app and the reason it exists. It replaced the previous
+warning-and-continue behaviour so one carton can no longer silently post as one stock unit
+(design §7.1-7.2). Every clause below is asserted by tests. Do not soften any of them.
+
+Validation rules, applied both at `Item` save and again at scan time:
+
+- An empty custom UOM is allowed. Validation succeeds.
+- A custom UOM equal to the Item's stock UOM is allowed, and needs no conversion row.
+- When the custom UOM differs from the stock UOM, the Item must carry a **positive** conversion
+  factor for it.
+- A missing, zero, or negative factor **raises**. It never warns, never falls back, and never
+  returns a partial result.
+
+Scanner rules:
+
+- The override keeps the installed ERPNext scanner signature exactly. A test compares it against
+  core by reflection, so a signature drift in either direction fails.
+- It calls the core scanner **first**, then enriches.
+- It enriches only a result carrying **both** `batch_no` and `item_code`; anything else passes
+  through untouched.
+- Enrichment sets `uom` and `conversion_factor` and nothing else.
+- On validation failure the override **must not** return the custom UOM, and the caller's
+  transaction row must remain unchanged.
+
+The runtime re-validation is deliberate redundancy: it protects against legacy invalid rows and
+direct database edits that never passed through `Item.validate`. Removing it because "validation
+already ran" reopens the hole.
+
+## Hook shape
+
+Hooks are contract, pinned by `tests/test_hooks.py`. Changing any of them means changing that test
+in the same edit, with a stated reason.
+
+- `required_apps = ["erpnext"]` — this app never depends on `bakery_manufacturing`,
+  `selling_additional`, or `roti_ropi_pos`.
+- `before_install` guards installation order.
+- Exactly one `override_whitelisted_methods` entry: `erpnext.stock.utils.scan_barcode`.
+- Exactly one `doc_events` entry: `Item.validate`.
+- Exactly one `fixtures` entry: a Custom Field filtered by exact name
+  `Item-custom_default_uom_warehouse`.
+
+**One active provider per moved hook.** The design requires it (§5) and a test enumerates providers
+across every installed app. Installed-app order must never be what selects behaviour. Never register
+a second provider for a method this app already owns, and never rely on ordering to win.
+
+## Data and migration safety
+
+- Never rename a DocType, table, field, or business document, and never move ERPNext transactional
+  rows to new tables (design §6).
+- The Custom Field name `Item-custom_default_uom_warehouse` is identity, not a label. Its fixture
+  filter shape is asserted; a filter that merely happens to select it is not equivalent.
+- Never mutate operator business data to make a check pass. An Item with an invalid conversion is an
+  operator remediation, surfaced by preflight — not something this app repairs or works around.
+
+Migration lifecycle invariants for this repository:
+
+- `patches.txt` carries a `[pre_model_sync]` section holding one assertion-only patch, and an
+  intentionally **empty** `[post_model_sync]` section. The empty section is the shape, not an
+  oversight. Adding a patch there is a design decision, not housekeeping.
+- The `pre_model_sync` patch asserts and nothing else: it runs the preflight and raises. It performs
+  no writes. Keep it that way — a patch that both asserts and mutates cannot be safely re-run.
+- `migration/preflight.run()` and its collectors are **read-only**. No `set_value`, no `commit`, no
+  `delete`, no `save`. Tests enforce this by patching those calls to raise during `run()`.
+- `preflight.check()` must stay bench-executable by dotted path
+  (`bench --site <site> execute stock_additional.migration.preflight.check`). The rollout runbook
+  invokes it that way, so its signature is an operator interface.
+- This app's preflight phases are `"staged_upgrade"` and `"final"`. `selling_additional` uses a
+  different three-phase vocabulary on purpose. Do not "harmonize" them; they describe different
+  cutovers.
+- **Preflight is fail-closed and has been reopened once already.** `scanner_ok` is a conjunction:
+  exactly one provider, that provider being this app, the effective hook matching the expected path,
+  and the signature matching core. Weakening any conjunct is a regression with its own commit in
+  history (`fix(preflight): close the fail-open fixture ownership gate`). Fixture ownership is
+  likewise checked positively, not assumed.
+
+## Cross-app boundaries
+
+- Never import private implementation helpers across extension apps, in either direction. Integrate
+  through registered hooks, persisted ERPNext data, and intentionally public contracts.
+- `InvalidCustomUOMError` is this app's own type. It subclasses `frappe.ValidationError` so consumers
+  handle it through the standard framework path and its native HTTP status. Do not ask
+  `roti_ropi_pos` to import it, and do not invent a new error code for it — the Mobile POS v1
+  contract is closed (design §6).
+- Never edit `apps/frappe` or `apps/erpnext`. Use hooks, fixtures, Custom DocPerm, controller
+  overrides, or whitelisted methods. Never touch `apps/erpnext/banking/yarn.lock`, or any
+  `.codegraph/` or `graphify-out/` directory in any repo — those are tool output.
+- `bakery_manufacturing` may retain lazy import shims for moved Python paths for one compatibility
+  release. Shims carry no business logic and register no hooks. Do not add logic to one, and do not
+  route behaviour back through one.
+- Respect the ownership boundaries the extraction design sets. Phase 1 is closed architecture: do not
+  reopen its cutover decisions casually. If a decision looks wrong, read the ledger's ruling for it
+  first, then raise it — do not quietly implement the alternative.
+
+## Testing and verification
+
+Run targeted modules before any broad suite:
+
+```bash
+cd /workspace/development/frappe-bench
+bench --site <site> run-tests --module stock_additional.tests.<module>
+bench --site <site> run-tests --app stock_additional
+```
+
+Use the test site named by the current checkpoint and the active plan — it is project state, not a
+constant, and the shared development site holds real operator business data that must never be
+written. Bench commands run inside the devcontainer, never with `docker exec -it`. Never run two
+suites concurrently against one site; they deadlock on `tabSingles`. Check for orphan test processes
+before starting.
+
+Lint and format from the app root:
+
+```bash
+uvx ruff check .
+uvx ruff format --check .
+```
+
+`uvx` lives at `/home/frappe/.local/bin/uvx`; plain `ruff` is not installed. `pre-commit` is
+configured (ruff, eslint, prettier, pyupgrade) and `pyproject.toml` is present.
+
+Test conventions:
+
+- `IntegrationTestCase` in this bench has **no per-test rollback** — it registers only a class-level
+  cleanup. Any mutating test must register `self.addCleanup(frappe.db.rollback)` first in `setUp` so
+  it runs last.
+- **Never call `frappe.db.commit()` in a test.** It commits whatever uncommitted state anything else
+  left behind, not only yours. This has already turned a transient failure into permanent site
+  residue elsewhere in this project.
+- Tests may hardcode values. Production code must derive them.
+- `tests/fixtures.py` resolves master data rather than assuming setup-wizard defaults. Two commits
+  exist specifically to fix that assumption. Keep it resolving.
+- A test that asserts a key exists cannot detect a wrong value, and `len(x) > 0` cannot detect the
+  wrong element. Assert the exact values you mean. When judging whether a test is strong, ask which
+  single line you could delete from the implementation and still see it pass.
+- Some tests may be intentionally RED while a cutover is mid-flight. Never weaken an assertion, add a
+  skip, or adjust an expected count to reach green. Confirm ownership in the checkpoint or ledger,
+  report the count you measured, and leave it RED.
+
+Cross-app regressions to run when this app's boundary is exercised: `roti_ropi_pos`'s source-contract
+module (it asserts this app's scanner is the effective one) and the relevant ERPNext stock modules.
+
+## Navigation
+
+`.codegraph/` exists here, so navigate in this order:
+
+1. `codegraph_explore` with the symbol or question — one call returns verbatim line-numbered source
+   plus callers, callees, and blast radius.
+2. Identify the symbols actually involved and their impact surface.
+3. Read the exact implementation files you will change.
+4. Fall back to Grep/Glob/direct reads when the index looks stale or incomplete, or when you need
+   detail CodeGraph does not carry.
+
+Broad repository scans are not required and not wanted. Never infer framework correctness from
+CodeGraph output alone — read installed Frappe and ERPNext source for that.
+
+## Session state and continuity
+
+`../roti_ropi_pos/PROJECT_STATE.md` is the canonical checkpoint for the whole extraction project.
+When resuming that project:
+
+1. Read the checkpoint.
+2. Verify it against `git status`, the current branch and diff, and executable tests.
+3. Continue from its "Resume here" section.
+4. Do not repeat investigation it already records.
+5. Update it at meaningful task, phase, or session-handoff boundaries — replacing obsolete
+   current-state text rather than appending. Trivial edits need no update.
+
+Git, tests, and the live site override the checkpoint. When it conflicts with verified evidence,
+correct the file. This `AGENTS.md` is not a task ledger and must not accumulate progress notes.
+
+## Skills and workflow
+
+Superpowers and project skills are a toolkit, not a mandatory ceremony. Scale the process to the
+change:
+
+- Brainstorming and planning for genuinely complex or ambiguous work — not for a one-line fix.
+- Test-driven development for behaviour changes and bug fixes, where a test can express the change.
+- Systematic debugging for non-obvious failures: find the root cause before proposing a fix, and if
+  three fixes have failed, question the design instead of attempting a fourth.
+- Code review for high-risk, complex, or cross-boundary changes.
+- Verification before any completion claim.
+
+Skills never override this file, the extraction design, or executable tests. Do not dispatch
+repository-wide subagent exploration for small, well-scoped work; when you do use a subagent, give it
+a narrow brief plus the relevant slice of the checkpoint, never accumulated session history.
+
