@@ -224,17 +224,74 @@ correct the file. This `AGENTS.md` is not a task ledger and must not accumulate 
 
 ## Skills and workflow
 
-Superpowers and project skills are a toolkit, not a mandatory ceremony. Scale the process to the
-change:
+Installed skills are selective supporting tools, not a checklist to load for every task. Invoke the
+ones the task actually needs and skip the rest. Scale the process to the change: ceremony that does
+not fit the change costs context and buys nothing.
 
-- Brainstorming and planning for genuinely complex or ambiguous work — not for a one-line fix.
-- Test-driven development for behaviour changes and bug fixes, where a test can express the change.
-- Systematic debugging for non-obvious failures: find the root cause before proposing a fix, and if
-  three fixes have failed, question the design instead of attempting a fourth.
-- Code review for high-risk, complex, or cross-boundary changes.
-- Verification before any completion claim.
+Skills never override, in this order: this file; the binding extraction design; the active task's
+dispatch notes, plan, and rulings; `../roti_ropi_pos/PROJECT_STATE.md`; executable tests and verified
+Git evidence; verified installed Frappe and ERPNext behaviour. Where generic skill guidance conflicts
+with a project ruling or with measured framework behaviour, the project-specific authority wins —
+report the conflict rather than resolving it silently.
 
-Skills never override this file, the extraction design, or executable tests. Do not dispatch
-repository-wide subagent exploration for small, well-scoped work; when you do use a subagent, give it
-a narrow brief plus the relevant slice of the checkpoint, never accumulated session history.
+### Framework skills
+
+- **`frappe-app-dev` is the primary skill for meaningful work here.** Use it whenever the task
+  touches hooks, DocTypes, controllers, Custom Fields, fixtures, patches, migrations, Frappe
+  lifecycle behaviour, permissions, framework contracts, or framework-specific tests — which is most
+  of this app. Prefer its verified guidance over generic coding guidance when Frappe-specific
+  behaviour is what decides the answer. It still does not outrank installed framework source,
+  executable tests, the extraction design, or a ruling.
+- `code-style` for general implementation quality, readability, and repository conventions. Skip it
+  as a separate step on a trivial edit where the surrounding convention is already plain. On a
+  framework-architectural decision, `frappe-app-dev` takes precedence.
+- `quality-code-review` selectively, for changes that are complex, migration-sensitive,
+  data-integrity-sensitive, cross-app, security-sensitive, or lifecycle-sensitive. The preflight, the
+  `pre_model_sync` patch, the scanner override, and the fixture filter all qualify. A mechanical or
+  documentation-only change does not need a heavyweight independent review.
+- `technical-writing` when creating or substantially editing documentation, plans, runbooks, reports,
+  migration notes, or release notes — not for an incidental Markdown line.
+- `ui-design` only when the task genuinely concerns UI or UX. This app ships no Desk asset, so that
+  is rare; where it does apply to Frappe UI, combine it with `frappe-app-dev`.
+
+### Engineering and workflow skills
+
+- `karpathy` is the default lightweight discipline: understand before changing, keep the change
+  surgical, avoid speculative abstraction, prefer the smallest correct implementation, make
+  assumptions explicit. It adds no workflow ceremony of its own.
+- **Superpowers is an on-demand toolkit, not the mandatory execution framework.** Use the workflow
+  that fits: brainstorming only for genuinely new or ambiguous architecture; planning only where no
+  authoritative plan exists; test-driven development when behaviour changes or regression risk
+  warrants it; systematic debugging for non-obvious failures — find the root cause first, and if
+  three fixes have failed, question the design instead of attempting a fourth; review for meaningful
+  high-risk changes; verification before any completion claim.
+
+  For this project specifically: do not restart brainstorming when the extraction design already
+  decides the architecture, do not rewrite a plan that is already approved and active, and do not
+  repeat investigation the checkpoint, the ledger, tests, or Git already establish. Phase 1 here is
+  closed — its plan is a record, not an invitation to re-plan. Execute established plans rather than
+  re-deriving them.
+- `caveman` is optional output compression. It never suppresses required evidence, lowers test or
+  verification quality, or omits a blocker, a migration-safety finding, or a measured count. Do not
+  load it merely because it is installed.
+
+### Skills against navigation
+
+CodeGraph and skills answer different questions and do not substitute for each other: **CodeGraph is
+navigation and scope reduction; skills are implementation, review, and workflow guidance.** Narrow the
+relevant code path with `codegraph_explore` first, then read the exact files, then apply whatever skill
+the work needs. Invoking a skill is not a substitute for focused repository navigation, and no skill
+justifies broad source exploration that CodeGraph has already narrowed.
+
+### Subagents
+
+Do not dispatch repository-wide exploration for small, well-scoped work. When a subagent is
+warranted:
+
+- give it a narrow task brief;
+- give it only the relevant slice of the checkpoint or plan, never accumulated session history;
+- point it at the symbols and files CodeGraph already identified, so it does not rediscover the
+  repository;
+- pick the lightest workflow that fits the task;
+- require concise findings back — conclusions and file references, not raw source or log dumps.
 
