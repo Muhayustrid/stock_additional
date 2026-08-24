@@ -51,6 +51,7 @@ TRANSACTION_DOCTYPES = [
 
 TRANSACTION_ASSETS = [
 	"public/js/operational_uom/core.js",
+	"public/js/operational_uom/transaction.js",
 	"public/js/operational_uom/scanner.js",
 ]
 

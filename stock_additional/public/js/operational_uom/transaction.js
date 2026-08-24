@@ -1,0 +1,270 @@
+frappe.provide("stock_additional.operational_uom");
+
+(() => {
+	const state = globalThis.stock_additional.operational_uom;
+	const SOURCE_FIELDS = [
+		"prevdoc_docname",
+		"quotation_item",
+		"supplier_quotation_item",
+		"material_request_item",
+		"sales_order_item",
+		"so_detail",
+		"si_detail",
+		"dn_detail",
+		"purchase_order_item",
+		"purchase_receipt_item",
+		"purchase_invoice_item",
+		"po_detail",
+		"pr_detail",
+		"scio_detail",
+		"ste_detail",
+		"sco_rm_detail",
+		"reference_name",
+		"subcontracting_order_item",
+		"request_for_quotation_item",
+		"delivery_note_item",
+	];
+	const installedForms = new WeakSet();
+
+	state.automaticRows ??= new Map();
+	state.explicitRows ??= new Map();
+	state.applyingRows ??= new Map();
+	state.pendingExplicitItemCodes ??= new Set();
+
+	function finite(value) {
+		if (value === null || value === undefined || value === "") return null;
+		const number = Number(value);
+		return Number.isFinite(number) ? number : null;
+	}
+
+	function stockEntryRow(row, frm) {
+		return row?.doctype === "Stock Entry Detail" || frm?.doc?.doctype === "Stock Entry";
+	}
+
+	function shouldApply(row) {
+		return Boolean(
+			row?.__islocal &&
+			row.item_code &&
+			!row.has_serial_no &&
+			!SOURCE_FIELDS.some((field) => row[field]),
+		);
+	}
+
+	function rowWarehouse(first, second) {
+		let row = first;
+		let frm = second;
+		if (first?.doc?.doctype && second && !second.doc) {
+			frm = first;
+			row = second;
+		}
+
+		if (stockEntryRow(row, frm)) return row?.s_warehouse || row?.t_warehouse;
+		return row?.warehouse || frm?.doc?.set_warehouse;
+	}
+
+	function rowFromArgs(frm, args) {
+		const cdt = args?.[1];
+		const cdn = args?.[2];
+		if (cdn && typeof frappe.get_doc === "function") {
+			const row = frappe.get_doc(cdt, cdn);
+			if (row) return row;
+		}
+
+		const values = Object.values(frm?.doc || {});
+		for (const value of values) {
+			if (!Array.isArray(value)) continue;
+			const row = value.find((candidate) => candidate?.name === cdn);
+			if (row) return row;
+		}
+
+		return args?.[0]?.name === cdn ? args[0] : undefined;
+	}
+
+	function currentStockQty(row, frm, preserved) {
+		const explicit = finite(preserved);
+		if (explicit !== null) return explicit;
+
+		const physicalField = stockEntryRow(row, frm) ? "transfer_qty" : "stock_qty";
+		const physical = finite(row?.[physicalField]);
+		if (physical !== null) return physical;
+
+		const qty = finite(row?.qty) ?? 0;
+		const factor = finite(row?.conversion_factor);
+		return qty * (factor !== null && factor > 0 ? factor : 1);
+	}
+
+	function resolutionResult(result) {
+		return result?.uom ? result : result?.message || result;
+	}
+
+	async function resolve(frm, row) {
+		const result = await frappe.xcall("stock_additional.api.get_operational_uom", {
+			item_code: row.item_code,
+			warehouse: rowWarehouse(row, frm),
+		});
+		return resolutionResult(result);
+	}
+
+	async function setOperationalValues(frm, row, resolved, preserved) {
+		const factor = finite(resolved?.conversion_factor);
+		if (!resolved?.uom || factor === null || factor <= 0) {
+			throw new Error("Operational UOM resolution is invalid.");
+		}
+
+		const values = {
+			uom: resolved.uom,
+			conversion_factor: factor,
+			qty: currentStockQty(row, frm, preserved) / factor,
+		};
+		if (row.name) state.applyingRows.set(row.name, true);
+		try {
+			await frappe.model.set_value(row.doctype, row.name, values);
+		} finally {
+			if (row.name) state.applyingRows.delete(row.name);
+		}
+		if (row.name && !state.explicitRows.has(row.name)) state.markAutomatic(row);
+	}
+
+	async function applyDefault(frm, row, preserved) {
+		if (!shouldApply(row) || state.explicitRows.has(row?.name)) return;
+		const resolved = await resolve(frm, row);
+		if (!shouldApply(row) || state.explicitRows.has(row?.name)) return;
+		return setOperationalValues(frm, row, resolved, preserved);
+	}
+
+	async function handleWarehouseChange(frm, row, preserved) {
+		if (!row?.name || !state.automaticRows.has(row.name) || !row.item_code) return;
+		const physicalQty = currentStockQty(row, frm, preserved);
+		const resolved = await resolve(frm, row);
+		if (!state.automaticRows.has(row.name) || !shouldApply(row)) return;
+		return setOperationalValues(frm, row, resolved, physicalQty);
+	}
+
+	function precision() {
+		const value = Number(frappe.get_precision?.("Stock Entry Detail", "qty"));
+		if (Number.isFinite(value)) return value;
+		return Number(frappe.boot?.sysdefaults?.float_precision) || 3;
+	}
+
+	function formatNumber(value, alwaysShowDecimals) {
+		const digits = precision();
+		if (typeof frappe.format === "function") {
+			return String(
+				frappe.format(
+					value,
+					{ fieldtype: "Float", precision: digits },
+					{ inline: 1, always_show_decimals: alwaysShowDecimals },
+				),
+			);
+		}
+		return Number(value).toLocaleString("en-US", {
+			minimumFractionDigits: alwaysShowDecimals ? digits : 0,
+			maximumFractionDigits: digits,
+		});
+	}
+
+	function trimZeros(value) {
+		return value.includes(".") ? value.replace(/0+$/, "").replace(/\.$/, "") : value;
+	}
+
+	function label(value) {
+		return typeof frappe.utils?.escape_html === "function"
+			? frappe.utils.escape_html(String(value))
+			: String(value);
+	}
+
+	function formatOperationalQty(stockQty, resolved) {
+		const stock = finite(stockQty);
+		const factor = finite(resolved?.conversion_factor);
+		if (stock === null || !resolved?.uom || !resolved?.stock_uom || factor === null || factor <= 0) {
+			throw new Error("Operational quantity resolution is invalid.");
+		}
+
+		const stockDisplay = trimZeros(formatNumber(stock, false));
+		const uom = label(resolved.uom);
+		const stockUOM = label(resolved.stock_uom);
+		if (stock === 0 || resolved.uom === resolved.stock_uom || !resolved.must_be_whole_number) {
+			const operationalDisplay =
+				stock === 0 || resolved.uom === resolved.stock_uom
+					? stockDisplay
+					: formatNumber(stock / factor, true);
+			return `${operationalDisplay} ${uom} (${stockDisplay} ${stockUOM})`;
+		}
+
+		if (stock > 0) {
+			const fullUnits = Math.floor(stock / factor);
+			const loose = stock - fullUnits * factor;
+			const fullDisplay = trimZeros(formatNumber(fullUnits, false));
+			if (loose > 0) {
+				const looseDisplay = trimZeros(formatNumber(loose, false));
+				return `${fullDisplay} ${uom} + ${looseDisplay} ${stockUOM} (${stockDisplay} ${stockUOM})`;
+			}
+			return `${fullDisplay} ${uom} (${stockDisplay} ${stockUOM})`;
+		}
+
+		return `${formatNumber(stock / factor, true)} ${uom} (${stockDisplay} ${stockUOM})`;
+	}
+
+	function afterServerCall() {
+		return typeof frappe.after_server_call === "function" ? frappe.after_server_call() : undefined;
+	}
+
+	function installTransactionAdapter(frm) {
+		if (!frm || installedForms.has(frm)) return frm;
+		installedForms.add(frm);
+		frm.cscript ??= {};
+
+		for (const field of ["item_code", "warehouse", "s_warehouse", "t_warehouse", "uom"]) {
+			const original = frm.cscript[field];
+			frm.cscript[field] = function (...args) {
+				const beforeRow = rowFromArgs(frm, args);
+				const preserved =
+					field === "warehouse" || field === "s_warehouse" || field === "t_warehouse"
+						? currentStockQty(beforeRow, frm)
+						: undefined;
+				return (async () => {
+					const result = original?.apply(this, args);
+					await result;
+					await afterServerCall();
+					const row = rowFromArgs(frm, args) || beforeRow;
+					if (!row) return result;
+
+					if (field === "item_code") {
+						if (!shouldApply(row)) return result;
+						if (state.pendingExplicitItemCodes.has(row.item_code)) {
+							state.pendingExplicitItemCodes.delete(row.item_code);
+							state.markExplicit(row);
+							return result;
+						}
+						if (!state.explicitRows.has(row.name)) await applyDefault(frm, row);
+					} else if (
+						field === "warehouse" ||
+						field === "s_warehouse" ||
+						field === "t_warehouse"
+					) {
+						await handleWarehouseChange(frm, row, preserved);
+					} else if (!state.applyingRows.has(row.name)) {
+						state.automaticRows.delete(row.name);
+						if (row.uom) state.markExplicit(row);
+					}
+					return result;
+				})();
+			};
+		}
+
+		return frm;
+	}
+
+	Object.assign(state, {
+		SOURCE_FIELDS,
+		shouldApply,
+		rowWarehouse,
+		applyDefault,
+		handleWarehouseChange,
+		markExplicit: state.markExplicit,
+		formatOperationalQty,
+		install_transaction_adapter: installTransactionAdapter,
+	});
+
+	if (globalThis.cur_frm) installTransactionAdapter(globalThis.cur_frm);
+})();

@@ -3,20 +3,20 @@ frappe.provide("stock_additional.operational_uom");
 (() => {
 	const state = globalThis.stock_additional.operational_uom;
 
-	state.automaticRows ??= new Set();
-	state.explicitRows ??= new Set();
-	state.applyingRows ??= new Set();
+	state.automaticRows = state.automaticRows instanceof Map ? state.automaticRows : new Map();
+	state.explicitRows = state.explicitRows instanceof Map ? state.explicitRows : new Map();
+	state.applyingRows = state.applyingRows instanceof Map ? state.applyingRows : new Map();
 	state.pendingExplicitItemCodes ??= new Set();
 
-	state.markAutomatic ??= (row) => {
+	state.markAutomatic = (row) => {
 		if (!row?.name) return;
-		state.automaticRows.add(row.name);
+		state.automaticRows.set(row.name, true);
 		state.explicitRows.delete(row.name);
 	};
 
-	state.markExplicit ??= (row) => {
+	state.markExplicit = (row) => {
 		if (!row?.name) return;
-		state.explicitRows.add(row.name);
+		state.explicitRows.set(row.name, true);
 		state.automaticRows.delete(row.name);
 	};
 })();
