@@ -42,7 +42,11 @@ class TestStockAdditionalShell(unittest.TestCase):
 				{
 					"dt": "Custom Field",
 					"filters": [["name", "=", "Item-custom_default_uom_warehouse"]],
-				}
+				},
+				{
+					"dt": "Custom Field",
+					"filters": [["name", "=", "Item-custom_warehouse_uoms"]],
+				},
 			],
 		)
 

@@ -59,5 +59,16 @@
   "translatable": 0,
   "unique": 0,
   "width": null
+ },
+ {
+  "doctype": "Custom Field",
+  "dt": "Item",
+  "fieldname": "custom_warehouse_uoms",
+  "fieldtype": "Table",
+  "insert_after": "custom_default_uom_warehouse",
+  "label": "Warehouse UOM Overrides",
+  "module": "Stock Additional",
+  "name": "Item-custom_warehouse_uoms",
+  "options": "Item Warehouse UOM"
  }
 ]

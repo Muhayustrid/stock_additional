@@ -1,0 +1,27 @@
+{
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "field_order": ["warehouse", "uom"],
+ "fields": [
+  {
+   "fieldname": "warehouse",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Warehouse",
+   "options": "Warehouse",
+   "reqd": 1
+  },
+  {
+   "fieldname": "uom",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Operational UOM",
+   "options": "UOM",
+   "reqd": 1
+  }
+ ],
+ "istable": 1,
+ "module": "Stock Additional",
+ "name": "Item Warehouse UOM",
+ "permissions": []
+}

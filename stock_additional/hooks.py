@@ -26,6 +26,10 @@ fixtures = [
 		"dt": "Custom Field",
 		"filters": [["name", "=", "Item-custom_default_uom_warehouse"]],
 	},
+	{
+		"dt": "Custom Field",
+		"filters": [["name", "=", "Item-custom_warehouse_uoms"]],
+	},
 ]
 
 # Each item in the list will be shown as an app in the apps page
