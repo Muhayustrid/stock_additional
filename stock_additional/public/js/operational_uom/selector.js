@@ -4,6 +4,10 @@ frappe.provide("stock_additional.operational_uom");
 	const state = globalThis.stock_additional.operational_uom;
 	const selectorState = new WeakMap();
 	const selectorAdapterMarker = Symbol.for("stock_additional.operational_uom.selector_adapter");
+	const dialogAdapterMarker = Symbol("stock_additional.operational_uom.dialog_adapter");
+	const refreshPromiseMarker = Symbol("stock_additional.operational_uom.refresh_promise");
+	const autoDataMethod =
+		"erpnext.stock.doctype.serial_and_batch_bundle.serial_and_batch_bundle.get_auto_data";
 
 	function number(value) {
 		if (value === null || value === undefined || value === "") return null;
@@ -73,6 +77,7 @@ frappe.provide("stock_additional.operational_uom");
 		return (
 			selector.dialog?.get_value?.("warehouse") ||
 			selector.get_warehouse?.() ||
+			selector.item?.rejected_warehouse ||
 			selector.item?.warehouse ||
 			selector.item?.s_warehouse ||
 			selector.item?.t_warehouse
@@ -82,21 +87,63 @@ frappe.provide("stock_additional.operational_uom");
 	function displayState(selector) {
 		let current = selectorState.get(selector);
 		if (!current) {
-			current = { version: 0, inputReady: false, refreshing: false };
+			current = {
+				version: 0,
+				inputReady: false,
+				refreshing: false,
+				ready: false,
+				error: null,
+				pending: new Set(),
+				autoGeneration: 0,
+			};
 			selectorState.set(selector, current);
 		}
 		return current;
 	}
 
+	function rememberError(selector, error) {
+		const current = displayState(selector);
+		current.ready = false;
+		current.error = error;
+	}
+
+	function trackPending(selector, result) {
+		if (!result || typeof result.then !== "function") return result;
+
+		const current = displayState(selector);
+		const pending = Promise.resolve(result);
+		current.pending.add(pending);
+		pending.then(
+			() => current.pending.delete(pending),
+			() => current.pending.delete(pending)
+		);
+		return result;
+	}
+
+	async function waitForPending(selector) {
+		const current = displayState(selector);
+		while (current.pending.size) {
+			await Promise.all([...current.pending]);
+		}
+	}
+
+	async function waitUntilReady(selector) {
+		await waitForPending(selector);
+		const current = displayState(selector);
+		if (!current.ready) {
+			throw current.error || new Error("Operational UOM selector is not ready.");
+		}
+	}
+
 	function setValue(selector, fieldname, value) {
 		if (!selector.dialog?.fields_dict?.[fieldname]) return;
-		selector.dialog.set_value(fieldname, value);
+		return selector.dialog.set_value(fieldname, value);
 	}
 
 	function currentStockQty(selector, operationalQty) {
 		const values = inputValues(selector);
 		const qty = number(operationalQty);
-		if (qty === null) throw new Error("Operational quantity must be a number.");
+		if (qty === null || qty <= 0) throw new Error("Operational quantity must be positive.");
 		return qty * values.factor;
 	}
 
@@ -104,9 +151,12 @@ frappe.provide("stock_additional.operational_uom");
 		const values = inputValues(selector);
 		const stockQty = currentStockQty(selector, operationalQty);
 		const display = `${trimZeros(formatNumber(stockQty))} ${escapeText(values.stockUOM)}`;
-		setValue(selector, "qty", stockQty);
-		setValue(selector, "stock_qty_equivalent", display);
-		return stockQty;
+		const pending = [
+			setValue(selector, "qty", stockQty),
+			setValue(selector, "stock_qty_equivalent", display),
+		].filter((result) => result && typeof result.then === "function");
+		if (!pending.length) return stockQty;
+		return Promise.all(pending).then(() => stockQty);
 	}
 
 	function operationalFields(selector) {
@@ -145,10 +195,14 @@ frappe.provide("stock_additional.operational_uom");
 		if (values.serialized) return;
 
 		const stockQty = number(
-			selector.item?.stock_qty ?? selector.item?.transfer_qty ?? selector.item?.qty
+			selector.item?.is_rejected
+				? selector.item?.rejected_qty
+				: selector.item?.stock_qty ?? selector.item?.transfer_qty ?? selector.item?.qty
 		);
 		const operationalQty = Math.abs(
-			number(selector.item?.qty) ?? (stockQty ?? 0) / values.factor
+			selector.item?.is_rejected
+				? (stockQty ?? 0) / values.factor
+				: number(selector.item?.qty) ?? (stockQty ?? 0) / values.factor
 		);
 		setValue(selector, "operational_qty", operationalQty);
 		setValue(selector, "operational_uom", escapeText(values.uom));
@@ -167,12 +221,16 @@ frappe.provide("stock_additional.operational_uom");
 	function resolveAvailability(selector, warehouse) {
 		if (typeof frappe.xcall !== "function")
 			return Promise.reject(new Error("Operational UOM API unavailable."));
-		return Promise.resolve(
-			frappe.xcall(
+		let request;
+		try {
+			request = frappe.xcall(
 				"stock_additional.api.get_operational_uom",
 				resolverArgs(selector, warehouse)
-			)
-		).then((result) => {
+			);
+		} catch (error) {
+			return Promise.reject(error);
+		}
+		return Promise.resolve(request).then((result) => {
 			const resolved = resolverValue(result);
 			const factor = number(resolved?.conversion_factor);
 			if (!resolved?.uom || !resolved?.stock_uom || factor === null || factor <= 0) {
@@ -204,30 +262,60 @@ frappe.provide("stock_additional.operational_uom");
 	}
 
 	function refreshAvailability(selector) {
-		const values = inputValues(selector);
-		if (values.serialized || !selector.dialog) return Promise.resolve();
-
 		const current = displayState(selector);
+		let values;
+		try {
+			values = inputValues(selector);
+		} catch (error) {
+			rememberError(selector, error);
+			return Promise.reject(error);
+		}
+		if (values.serialized || !selector.dialog) {
+			current.ready = true;
+			current.error = null;
+			return Promise.resolve();
+		}
+
+		current.ready = false;
+		current.error = null;
 		const warehouse = dialogWarehouse(selector);
 		const request = { warehouse, version: ++current.version };
-		return resolveAvailability(selector, warehouse).then((resolved) => {
-			if (
-				current.version !== request.version ||
-				dialogWarehouse(selector) !== request.warehouse
-			)
-				return;
-			updateAvailability(selector, resolved);
-		});
+		const operation = resolveAvailability(selector, warehouse).then(
+			(resolved) => {
+				if (
+					current.version !== request.version ||
+					dialogWarehouse(selector) !== request.warehouse
+				)
+					return;
+				updateAvailability(selector, resolved);
+				current.ready = true;
+				current.error = null;
+			},
+			(error) => {
+				if (
+					current.version === request.version &&
+					dialogWarehouse(selector) === request.warehouse
+				) {
+					rememberError(selector, error);
+				}
+				throw error;
+			}
+		);
+		trackPending(selector, operation);
+		return operation;
 	}
 
 	function refreshAfter(result, selector) {
-		const refresh = () => refreshAvailability(selector).catch(() => undefined);
-		if (result && typeof result.then === "function") {
-			result.then(refresh, () => undefined);
-		} else {
-			refresh();
-		}
-		return result;
+		if (result?.[refreshPromiseMarker]) return result;
+		const operation = Promise.resolve(result)
+			.then(() => refreshAvailability(selector))
+			.catch((error) => {
+				rememberError(selector, error);
+				throw error;
+			});
+		trackPending(selector, operation);
+		Object.defineProperty(operation, refreshPromiseMarker, { value: true });
+		return operation;
 	}
 
 	function installWarehouseHandler(selector) {
@@ -251,6 +339,109 @@ frappe.provide("stock_additional.operational_uom");
 			return result;
 		};
 		Object.defineProperty(grid, selectorAdapterMarker, { value: true });
+	}
+
+	function installDialogHandler(selector) {
+		const dialog = selector.dialog;
+		if (!dialog || dialog[dialogAdapterMarker]) return;
+
+		const original = dialog.set_value;
+		if (typeof original !== "function") return;
+		dialog.set_value = function (...args) {
+			const result = original.apply(this, args);
+			trackPending(selector, result);
+			return result;
+		};
+		Object.defineProperty(dialog, dialogAdapterMarker, { value: true });
+	}
+
+	function makeWithDialogTracking(selector, callback) {
+		const Dialog = globalThis.frappe?.ui?.Dialog;
+		const prototype = Dialog?.prototype;
+		const original = prototype?.set_value;
+		if (typeof original !== "function") return callback();
+
+		prototype.set_value = function (...args) {
+			const result = original.apply(this, args);
+			if (selector.dialog === this) trackPending(selector, result);
+			return result;
+		};
+		try {
+			return callback();
+		} finally {
+			prototype.set_value = original;
+		}
+	}
+
+	function guardedAutoData(selector, original, args) {
+		const current = displayState(selector);
+		const request = {
+			generation: ++current.autoGeneration,
+			warehouse: dialogWarehouse(selector),
+		};
+		const originalCall = globalThis.frappe?.call;
+		let callbackPromise;
+		let callbackResolve;
+		let callbackReject;
+		let callbackCalled = false;
+
+		if (typeof originalCall === "function") {
+			globalThis.frappe.call = function (options, ...callArgs) {
+				if (
+					!options ||
+					options.method !== autoDataMethod ||
+					typeof options.callback !== "function"
+				) {
+					return originalCall.call(this, options, ...callArgs);
+				}
+
+				callbackPromise = new Promise((resolve, reject) => {
+					callbackResolve = resolve;
+					callbackReject = reject;
+				});
+				const callback = options.callback;
+				const wrappedOptions = {
+					...options,
+					callback: (result) => {
+						callbackCalled = true;
+						if (
+							current.autoGeneration !== request.generation ||
+							dialogWarehouse(selector) !== request.warehouse
+						) {
+							callbackResolve();
+							return;
+						}
+
+						try {
+							callbackResolve(callback(result));
+						} catch (error) {
+							callbackReject(error);
+						}
+					},
+				};
+				const callResult = originalCall.call(this, wrappedOptions, ...callArgs);
+				if (callResult && typeof callResult.then === "function") {
+					Promise.resolve(callResult).catch((error) => {
+						if (!callbackCalled) callbackReject(error);
+					});
+				}
+				return callResult;
+			};
+		}
+
+		let result;
+		try {
+			result = original.apply(selector, args);
+		} finally {
+			if (typeof originalCall === "function") globalThis.frappe.call = originalCall;
+		}
+
+		if (!callbackPromise) return result;
+		const resultPromise =
+			result && typeof result.then === "function"
+				? Promise.resolve(result)
+				: Promise.resolve();
+		return Promise.all([resultPromise, callbackPromise]).then(([value]) => value);
 	}
 
 	function patchSelectorPrototype() {
@@ -312,22 +503,27 @@ frappe.provide("stock_additional.operational_uom");
 
 		if (originalMake) {
 			prototype.make = function (...args) {
-				const result = originalMake.apply(this, args);
+				const result = makeWithDialogTracking(this, () => originalMake.apply(this, args));
+				installDialogHandler(this);
 				installWarehouseHandler(this);
 				installGridHandler(this);
-				Promise.resolve()
+				const initialization = Promise.resolve()
 					.then(() => {
 						setInitialInput(this);
 						return refreshAvailability(this);
 					})
-					.catch(() => undefined);
+					.catch((error) => {
+						rememberError(this, error);
+						throw error;
+					});
+				trackPending(this, initialization);
 				return result;
 			};
 		}
 
 		if (originalAutoData) {
 			prototype.get_auto_data = function (...args) {
-				return refreshAfter(originalAutoData.apply(this, args), this);
+				return refreshAfter(guardedAutoData(this, originalAutoData, args), this);
 			};
 		}
 
@@ -350,11 +546,20 @@ frappe.provide("stock_additional.operational_uom");
 
 		if (originalUpdateBundleEntries) {
 			prototype.update_bundle_entries = function (...args) {
-				const operationalQty = this.dialog?.get_value?.("operational_qty");
-				if (!inputValues(this).serialized && operationalQty !== undefined) {
-					updateStockEquivalent(this, operationalQty);
+				let values;
+				try {
+					values = inputValues(this);
+					const operationalQty = this.dialog?.get_value?.("operational_qty");
+					if (!values.serialized && operationalQty !== undefined) {
+						updateStockEquivalent(this, operationalQty);
+					}
+				} catch (error) {
+					return Promise.reject(error);
 				}
-				return originalUpdateBundleEntries.apply(this, args);
+
+				return waitUntilReady(this).then(() =>
+					originalUpdateBundleEntries.apply(this, args)
+				);
 			};
 		}
 

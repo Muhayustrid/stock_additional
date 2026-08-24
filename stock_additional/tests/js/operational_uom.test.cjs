@@ -214,10 +214,11 @@ function installFormatter(context, precision = 3) {
 	};
 }
 
-function selectorFixture({ item, resolver } = {}) {
+function selectorFixture({ item, resolver, setValueBehavior, callbackAutoData = false } = {}) {
 	let runtime;
 	const coreCalls = [];
 	const bundleCalls = [];
+	const autoDataCalls = [];
 
 	class Dialog {
 		constructor(options) {
@@ -260,6 +261,7 @@ function selectorFixture({ item, resolver } = {}) {
 
 		set_value(name, value) {
 			this.values[name] = value;
+			if (setValueBehavior) return setValueBehavior.call(this, name, value, this);
 			return Promise.resolve(value);
 		}
 	}
@@ -280,7 +282,10 @@ function selectorFixture({ item, resolver } = {}) {
 				primary_action: () => this.update_bundle_entries(),
 			});
 			this.dialog.show();
-			this.dialog.set_value("qty", Math.abs(this.item.stock_qty || this.item.transfer_qty || this.item.qty));
+			const qty = this.item.is_rejected
+				? this.item.rejected_qty
+				: this.item.stock_qty || this.item.transfer_qty || this.item.qty;
+			this.dialog.set_value("qty", Math.abs(qty));
 			return "core-make";
 		}
 
@@ -289,7 +294,7 @@ function selectorFixture({ item, resolver } = {}) {
 				{
 					fieldtype: "Link",
 					fieldname: "warehouse",
-					default: this.item.warehouse,
+					default: this.item.is_rejected ? this.item.rejected_warehouse : this.item.warehouse,
 					onchange: () => this.get_auto_data(),
 				},
 				...this.get_filter_fields(),
@@ -318,6 +323,25 @@ function selectorFixture({ item, resolver } = {}) {
 
 		get_auto_data() {
 			coreCalls.push("get_auto_data");
+			if (callbackAutoData) {
+				const values = this.dialog.get_values();
+				return runtime.frappe.call({
+					method:
+						"erpnext.stock.doctype.serial_and_batch_bundle.serial_and_batch_bundle.get_auto_data",
+					args: {
+						item_code: this.item.item_code,
+						warehouse: values.warehouse,
+						qty: values.qty,
+						based_on: values.based_on,
+					},
+					callback: (result) => {
+						if (result.message) {
+							this.dialog.fields_dict.entries.df.data = result.message;
+							this.dialog.fields_dict.entries.grid.refresh();
+						}
+					},
+				});
+			}
 			return Promise.resolve("auto-data");
 		}
 
@@ -354,6 +378,10 @@ function selectorFixture({ item, resolver } = {}) {
 	context.frappe.ui = { Dialog };
 	context.frappe.model = { set_value: () => Promise.resolve() };
 	context.frappe.call = (options) => {
+		if (callbackAutoData && options.method.endsWith(".get_auto_data")) {
+			autoDataCalls.push(options);
+			return undefined;
+		}
 		bundleCalls.push(options);
 		return Promise.resolve({ message: { ok: true } });
 	};
@@ -388,9 +416,8 @@ function selectorFixture({ item, resolver } = {}) {
 		() => undefined,
 	);
 	installFormatter(context);
-	return { context, selector, coreCalls, bundleCalls, Dialog };
+	return { context, selector, coreCalls, bundleCalls, autoDataCalls, Dialog };
 }
-
 test("selector converts operational input while keeping bundle entries in Stock UOM", async () => {
 	const entries = [{ batch_no: "BATCH-1", qty: 25 }];
 	const fixture = selectorFixture({ resolver: () => resolved({ warehouse: "Stores - C" }) });
@@ -445,6 +472,220 @@ test("selector availability uses the current Warehouse UOM without changing row 
 	assert.equal(selector.dialog.fields_dict.entries.df.data[0].operational_available_qty, "2 Box (48 Pcs)");
 	assert.equal(selector.item.uom, "Pack");
 	assert.equal(selector.item.conversion_factor, 12);
+});
+
+test("selector blocks confirmation after resolver failure until an explicit retry succeeds", async () => {
+	let attempts = 0;
+	let resolveRetry;
+	const fixture = selectorFixture({
+		resolver: () => {
+			attempts += 1;
+			if (attempts === 1) return Promise.reject(new Error("resolver unavailable"));
+			return new Promise((resolve) => {
+				resolveRetry = resolve;
+			});
+		},
+	});
+	const { selector, bundleCalls } = fixture;
+	selector.dialog.fields_dict.entries.df.data.push({ batch_no: "BATCH-1", qty: 12 });
+	await new Promise((resolve) => setImmediate(resolve));
+
+	await assert.rejects(selector.dialog.options.primary_action(), /resolver unavailable/);
+	assert.equal(
+		bundleCalls.some((call) => call?.method?.endsWith("add_serial_batch_ledgers")),
+		false,
+	);
+
+	const retry = selector.dialog.fields_dict.warehouse.df.onchange.call(selector);
+	await Promise.resolve();
+	const confirmDuringRetry = selector.dialog.options.primary_action();
+	assert.equal(
+		bundleCalls.some((call) => call?.method?.endsWith("add_serial_batch_ledgers")),
+		false,
+	);
+
+	resolveRetry(resolved());
+	await retry;
+	await confirmDuringRetry;
+	assert.equal(
+		bundleCalls.some((call) => call?.method?.endsWith("add_serial_batch_ledgers")),
+		true,
+	);
+});
+
+test("selector treats an invalid resolver response as not ready and recovers on retry", async () => {
+	let attempts = 0;
+	const fixture = selectorFixture({
+		resolver: () => {
+			attempts += 1;
+			return attempts === 1
+				? resolved({ uom: "Pack", conversion_factor: 0 })
+				: resolved();
+		},
+	});
+	const { selector, bundleCalls } = fixture;
+	selector.dialog.fields_dict.entries.df.data.push({ batch_no: "BATCH-1", qty: 12 });
+	await new Promise((resolve) => setImmediate(resolve));
+
+	await assert.rejects(
+		selector.dialog.options.primary_action(),
+		/Operational UOM resolution is invalid/,
+	);
+	assert.equal(
+		bundleCalls.some((call) => call?.method?.endsWith("add_serial_batch_ledgers")),
+		false,
+	);
+
+	await selector.dialog.fields_dict.warehouse.df.onchange.call(selector);
+	await selector.dialog.options.primary_action();
+	assert.equal(
+		bundleCalls.some((call) => call?.method?.endsWith("add_serial_batch_ledgers")),
+		true,
+	);
+});
+
+test("selector rejects zero, negative, and nonfinite operational quantities before mutation", async () => {
+	const fixture = selectorFixture({ resolver: () => resolved() });
+	const { selector, bundleCalls } = fixture;
+	const entries = [{ batch_no: "BATCH-1", qty: 12 }];
+	selector.dialog.fields_dict.entries.df.data.push(...entries);
+	await new Promise((resolve) => setImmediate(resolve));
+
+	for (const invalid of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
+		await selector.dialog.set_value("operational_qty", invalid);
+		assert.throws(
+			() => selector.dialog.fields_dict.operational_qty.df.onchange.call(selector),
+			/Operational quantity must be positive/,
+		);
+		assert.equal(selector.dialog.get_value("qty"), 24);
+		assert.deepEqual(selector.dialog.fields_dict.entries.df.data, entries);
+		await assert.rejects(
+			selector.dialog.options.primary_action(),
+			/Operational quantity must be positive/,
+		);
+	}
+
+	assert.equal(
+		bundleCalls.some((call) => call?.method?.endsWith("add_serial_batch_ledgers")),
+		false,
+	);
+});
+
+test("rejected selector initialization uses rejected_qty instead of other quantity fields", async () => {
+	const fixture = selectorFixture({
+		item: {
+			item_code: "REJECTED-1",
+			uom: "Pack",
+			stock_uom: "Pcs",
+			conversion_factor: 12,
+			qty: 2,
+			stock_qty: 24,
+			transfer_qty: 48,
+			rejected_qty: 36,
+			is_rejected: true,
+			rejected_warehouse: "Rejected - C",
+			warehouse: "Accepted - C",
+			has_batch_no: true,
+			has_serial_no: false,
+			type_of_transaction: "Outward",
+		},
+		resolver: () => resolved({ warehouse: "Rejected - C" }),
+	});
+	const { selector } = fixture;
+	await new Promise((resolve) => setImmediate(resolve));
+
+	assert.equal(selector.dialog.get_value("qty"), 36);
+	assert.equal(selector.dialog.get_value("operational_qty"), 3);
+});
+
+test("primary action waits for deferred qty updates and dependent auto-fetch", async () => {
+	const deferredQty = [];
+	let gateOpen = false;
+	const fixture = selectorFixture({
+		resolver: () => resolved(),
+		callbackAutoData: true,
+		setValueBehavior(name, value) {
+			if (gateOpen && name === "qty") {
+				return new Promise((resolve) => deferredQty.push({ resolve, value }));
+			}
+			return Promise.resolve(value);
+		},
+	});
+	const { selector, bundleCalls, autoDataCalls } = fixture;
+	await new Promise((resolve) => setImmediate(resolve));
+	selector.dialog.fields_dict.entries.df.data.push({ batch_no: "OLD", qty: 12 });
+	gateOpen = true;
+	await selector.dialog.set_value("operational_qty", 3);
+
+	const confirm = selector.dialog.options.primary_action();
+	assert.equal(
+		bundleCalls.some((call) => call?.method?.endsWith("add_serial_batch_ledgers")),
+		false,
+	);
+	assert.equal(deferredQty.length, 1);
+
+	deferredQty[0].resolve(36);
+	selector.dialog.fields_dict.qty.df.onchange.call(selector);
+	assert.equal(autoDataCalls.length, 1);
+	assert.equal(
+		bundleCalls.some((call) => call?.method?.endsWith("add_serial_batch_ledgers")),
+		false,
+	);
+
+	autoDataCalls[0].callback({ message: [{ batch_no: "LATEST", qty: 36 }] });
+	await confirm;
+	const bundleCall = bundleCalls.find((call) => call?.method?.endsWith("add_serial_batch_ledgers"));
+	assert.deepEqual(bundleCall.args.entries, [
+		{
+			batch_no: "LATEST",
+			qty: 36,
+			operational_available_qty: "3 Pack (36 Pcs)",
+			operational_uom: "Pack",
+		},
+	]);
+});
+
+test("callback auto-fetch ignores reverse-order stale warehouse responses", async () => {
+	const fixture = selectorFixture({
+		callbackAutoData: true,
+		resolver: (args) =>
+			resolved({
+				warehouse: args.warehouse,
+				uom: args.warehouse === "Boxes - C" ? "Box" : "Pack",
+				conversion_factor: args.warehouse === "Boxes - C" ? 24 : 12,
+			}),
+	});
+	const { selector, bundleCalls, autoDataCalls } = fixture;
+	selector.dialog.fields_dict.entries.df.data.push({ batch_no: "INITIAL", qty: 12 });
+	await new Promise((resolve) => setImmediate(resolve));
+
+	const warehouseField = selector.dialog.fields_dict.warehouse.df;
+	await selector.dialog.set_value("warehouse", "Stores - C");
+	warehouseField.onchange.call(selector);
+	await selector.dialog.set_value("warehouse", "Boxes - C");
+	const latestRequest = warehouseField.onchange.call(selector);
+	assert.equal(autoDataCalls.length, 2);
+
+	const confirm = selector.dialog.options.primary_action();
+	assert.equal(
+		bundleCalls.some((call) => call?.method?.endsWith("add_serial_batch_ledgers")),
+		false,
+	);
+	autoDataCalls[1].callback({ message: [{ batch_no: "LATEST", qty: 48 }] });
+	autoDataCalls[0].callback({ message: [{ batch_no: "STALE", qty: 12 }] });
+	await latestRequest;
+	await confirm;
+
+	assert.deepEqual(selector.dialog.fields_dict.entries.df.data, [
+		{
+			batch_no: "LATEST",
+			qty: 48,
+			operational_available_qty: "2 Box (48 Pcs)",
+			operational_uom: "Box",
+		},
+	]);
+	const bundleCall = bundleCalls.find((call) => call?.method?.endsWith("add_serial_batch_ledgers"));
+	assert.deepEqual(bundleCall.args.entries, selector.dialog.fields_dict.entries.df.data);
 });
 
 test("serialized selector rows keep Stock UOM and hide operational controls", () => {
