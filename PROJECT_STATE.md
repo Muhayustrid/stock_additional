@@ -1,8 +1,8 @@
 # Operational UOM Project State
 
 **Last updated:** 2026-08-25
-**Status:** Tasks 1–5 of 12 are complete and independently reviewed. Scanner and standard Desk transaction defaults preserve explicit choices and physical stock quantities.
-**Resume here:** Continue the canonical SDD loop with Task 6 after the Task 5 checkpoint commit.
+**Status:** Tasks 1–6 of 12 are complete and independently reviewed. Standard Desk and installed ERPNext POS lifecycles now preserve Operational UOM and explicit barcode choices.
+**Resume here:** Continue the canonical SDD loop with Task 7 after the Task 6 checkpoint commit.
 
 This file is the active checkpoint for `stock_additional`. Read `AGENTS.md`, then `CLAUDE.md`, then
 this file before work starts. Git, installed source, executable tests, and site data override this
@@ -67,11 +67,14 @@ Batch selection, Stock Reconciliation, and app-owned stock balance reports.
 - Task 5 complete: `8b234e2` adds standard transaction defaults and controller wrappers. Fixes
   `7ee198c` and `7a5cce7` close barcode/batch lifecycle races, stale resolver writes, scanner-order
   assumptions, and rejection cleanup. Scoped re-review passed.
+- Task 6 complete: `fd1624a` adds POS integration; fixes through `a175325` adapt the installed
+  `on_cart_update`/selector lifecycle, install the internal form adapter, and make scanner/POS
+  explicit intent ownership invocation- and row-safe. Round-5 scoped review passed cleanly.
 - Installed Frappe required two minimal additions omitted by the plan snippet: the conventional
   child controller module and `"doctype": "Custom Field"` on the new fixture record.
 - The plan-specific SDD ledger records the complete task/interface conflict table and all autonomous
   rulings at `.superpowers/sdd/2026-08-24-operational-uom/progress.md`.
-- Tasks 6–12 remain and must continue serially with a fresh implementer and independent review per
+- Tasks 7–12 remain and must continue serially with a fresh implementer and independent review per
   task.
 
 ## Verification evidence
@@ -148,6 +151,16 @@ Task 5 verification:
   failures remain outside this task.
 - Marker keys for removed/saved rows remain a deferred minor in the SDD ledger for final review.
 
+Task 6 verification:
+
+- Node suite passed 36/36; hooks passed 10, source contracts passed 4, and scanner tests passed 20.
+- Tests cover installed POS internal-form timing, exact selector association, ambiguous/stale
+  fail-closed behavior, same-item and same-barcode overlap, mixed rejection/success, unknown receiver
+  fail-closed behavior, and cleanup.
+- Installed scanner source contracts pin all receiver calls used by invocation correlation.
+- Four relevant cross-app barcode contracts pass; unrelated POS/auth/custom-field contracts remain
+  RED on the test site and are tracked for the final regression gate.
+
 ## Open problems and decisions
 
 - The legacy hook text in `AGENTS.md` still describes one fixture; the approved Operational UOM
@@ -163,10 +176,10 @@ Task 5 verification:
 
 ## Next actions
 
-1. Commit this durable Task 5 checkpoint and generate the Task 6 brief.
-2. Add RED POS marker/finally tests and implement the minimal page/controller wrapper.
-3. Register only the exact Point of Sale page assets and pin installed POS lifecycle methods.
-4. Run Node/source/hook checks; commit, package, and independently review Task 6.
+1. Commit this durable Task 6 checkpoint and generate the Task 7 brief.
+2. Add RED Batch permission/total/warehouse tests, including every non-empty warehouse row.
+3. Implement the read-only bulk-resolved Batch endpoint and minimal dashboard section.
+4. Run Batch/source/hook tests; commit, package, and independently review Task 7.
 
 ## Checkpoint maintenance
 
