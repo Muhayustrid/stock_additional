@@ -1,8 +1,8 @@
 # Operational UOM Project State
 
 **Last updated:** 2026-08-25
-**Status:** Tasks 1–3 of 12 are complete and independently reviewed. Schema, resolution, quantity services, and read-only APIs are in place.
-**Resume here:** Continue the canonical SDD loop with Task 4 after the Task 3 checkpoint commit.
+**Status:** Tasks 1–4 of 12 are complete and independently reviewed. Server and client scanner adapters are warehouse-aware and preserve core units/results.
+**Resume here:** Continue the canonical SDD loop with Task 5 after the Task 4 checkpoint commit.
 
 This file is the active checkpoint for `stock_additional`. Read `AGENTS.md`, then `CLAUDE.md`, then
 this file before work starts. Git, installed source, executable tests, and site data override this
@@ -61,11 +61,14 @@ Batch selection, Stock Reconciliation, and app-owned stock balance reports.
 - Task 3 complete: `0943af3` adds quantity conversion/display/count helpers and permission-checked
   GET APIs. Fix `1832a19` honors field precision, preserves raw remainder decisions, and rejects
   missing or incompatible count inputs. Independent scoped re-review passed.
+- Task 4 complete: `2dc7f69` adds the warehouse-aware server/client scanner adapter and exact Task 4
+  hooks. Fix `4a4dbca` isolates overlapping scan metadata and strengthens wrapper/selection tests.
+  Independent scoped re-review passed.
 - Installed Frappe required two minimal additions omitted by the plan snippet: the conventional
   child controller module and `"doctype": "Custom Field"` on the new fixture record.
 - The plan-specific SDD ledger records the complete task/interface conflict table and all autonomous
   rulings at `.superpowers/sdd/2026-08-24-operational-uom/progress.md`.
-- Tasks 4–12 remain and must continue serially with a fresh implementer and independent review per
+- Tasks 5–12 remain and must continue serially with a fresh implementer and independent review per
   task.
 
 ## Verification evidence
@@ -121,6 +124,16 @@ Task 3 verification on `stock-fresh.localhost`:
   incompatible count modes, exact permission checks, and API response shapes.
 - Scoped Ruff check/format, `git diff --check`, and `git show --check` passed.
 
+Task 4 verification on `stock-fresh.localhost`:
+
+- Scanner passed 7 integration and 13 unspecified-category tests; hooks passed 9 and installed
+  source contracts passed 1.
+- Node adapter suite passed 4/4, including overlapping barcode/batch completions, pre-handler
+  explicit marking, original-context preservation, and warehouse fallbacks across multiple rows.
+- Relevant four `roti_ropi_pos` barcode contracts passed. Eight unrelated selling/POS contracts in
+  that full module remain pre-existing RED and are not caused by Task 4 files.
+- Targeted Ruff, JS syntax checks, and `git diff --check` passed.
+
 ## Open problems and decisions
 
 - The legacy hook text in `AGENTS.md` still describes one fixture; the approved Operational UOM
@@ -136,12 +149,12 @@ Task 3 verification on `stock-fresh.localhost`:
 
 ## Next actions
 
-1. Commit this durable Task 3 checkpoint and generate the Task 4 brief from that base.
-2. Extend server scanner tests first, including `ctx=None`/non-object JSON, serialized/barcode
-   precedence, warehouse selection, reconciliation pass-through, and result immutability.
-3. Implement the scanner and idempotent browser wrapper with explicit barcode state marked before
-   standard row handlers, then register only Task 4 assets.
-4. Run Python, source-contract, and Node tests; commit, package, and independently review Task 4.
+1. Commit this durable Task 4 checkpoint and generate the Task 5 brief from that base.
+2. Add RED Node tests for row eligibility, linked/manual/barcode precedence, warehouse rules,
+   marker transitions, display parity, and stock-quantity preservation.
+3. Implement the shared transaction resolver/default logic and post-core controller wrappers, then
+   update the 14 transaction hook entries in exact order.
+4. Run Node/source/hook tests; commit, package, and independently review Task 5.
 
 ## Checkpoint maintenance
 
