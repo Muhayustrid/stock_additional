@@ -75,7 +75,7 @@ class TestERPNextSourceContracts(IntegrationTestCase):
 		controller = Path(erpnext.__file__).parent / "selling/page/point_of_sale/pos_controller.js"
 		controller_text = controller.read_text()
 		self.assertTrue(
-			"async add_item(" in controller_text or "async on_cart_update(args)" in controller_text,
+			"async on_cart_update(args)" in controller_text,
 			"SOURCE CONTRACT: missing POS item-add lifecycle method",
 		)
 		self.assertIn(
@@ -87,4 +87,22 @@ class TestERPNextSourceContracts(IntegrationTestCase):
 			'await this.frm.script_manager.trigger("item_code"',
 			controller_text,
 			"SOURCE CONTRACT: POS new-item lifecycle must trigger item_code",
+		)
+
+		selector = Path(erpnext.__file__).parent / "selling/page/point_of_sale/pos_item_selector.js"
+		selector_text = selector.read_text()
+		self.assertIn("bind_events()", selector_text, "SOURCE CONTRACT: POS selector must bind item clicks")
+		self.assertIn("this.barcode_scanned = true", selector_text)
+		self.assertIn(
+			"item: { item_code, batch_no, serial_no, uom, rate, stock_uom }",
+			selector_text,
+			"SOURCE CONTRACT: POS selector item payload changed",
+		)
+		filter_start = selector_text.index('\tfilter_items({ search_term = "" } = {})')
+		items_assignment = selector_text.index("this.items = items", filter_start)
+		items_render = selector_text.index("this.render_item_list(items)", items_assignment)
+		self.assertLess(
+			items_assignment,
+			items_render,
+			"SOURCE CONTRACT: POS selector must retain search results before rendering",
 		)

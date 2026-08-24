@@ -14,9 +14,25 @@ frappe.provide("stock_additional.operational_uom");
 		if (!isWeakKey(row) || !data) return;
 
 		const scan = rowScans.get(row) || {};
+		if (data.item_code) scan.item_code = data.item_code;
 		if (data.barcode) scan.barcode = data.barcode;
 		if (data.batch_no) scan.batch_no = data.batch_no;
+		if (data.conversion_factor !== undefined) scan.conversion_factor = data.conversion_factor;
+		if (data.pendingExplicitToken) scan.pendingExplicitToken = data.pendingExplicitToken;
 		rowScans.set(row, scan);
+	}
+
+	function hasPositiveConversionFactor(value) {
+		const factor = Number(value);
+		return Number.isFinite(factor) && factor > 0;
+	}
+
+	function hasExplicitBarcodeData(data) {
+		return Boolean(
+			data?.item_code &&
+			data?.barcode &&
+			hasPositiveConversionFactor(data?.conversion_factor),
+		);
 	}
 
 	function matchingPendingScan(scanner, row) {
@@ -39,7 +55,7 @@ frappe.provide("stock_additional.operational_uom");
 		if (!scans || !barcode) return;
 
 		for (const scan of scans) {
-			if (scan.data?.barcode === barcode) return scan.data;
+			if (scan.data?.barcode === barcode) return scan;
 		}
 	}
 
@@ -53,6 +69,7 @@ frappe.provide("stock_additional.operational_uom");
 		const scans = pendingScans.get(scanner);
 		if (!scans) return;
 
+		if (scan.token) state.releasePendingExplicitItemCode?.(scan.token);
 		scans.delete(scan);
 		if (!scans.size) pendingScans.delete(scanner);
 	}
@@ -168,10 +185,19 @@ frappe.provide("stock_additional.operational_uom");
 		const originalSetBarcode = prototype.set_barcode;
 		if (originalSetBarcode) {
 			prototype.set_barcode = function (row, barcode) {
-				const data = pendingBarcodeScan(this, barcode);
+				const pending = pendingBarcodeScan(this, barcode);
+				const data = pending?.data;
 				if (isWeakKey(row)) rowScans.delete(row);
-				if (barcode) rememberRowScan(row, { barcode });
-				if (data?.uom) state.markExplicit(row);
+				if (hasExplicitBarcodeData(data) && !pending.token) {
+					pending.token = state.reservePendingExplicitItemCode?.(data.item_code);
+				}
+				if (barcode) {
+					rememberRowScan(row, {
+						...(data || {}),
+						barcode,
+						pendingExplicitToken: pending?.token,
+					});
+				}
 				return originalSetBarcode.apply(this, arguments);
 			};
 		}

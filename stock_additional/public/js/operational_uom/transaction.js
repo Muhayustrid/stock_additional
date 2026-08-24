@@ -30,7 +30,6 @@ frappe.provide("stock_additional.operational_uom");
 	state.explicitRows ??= new Map();
 	state.applyingRows ??= new Map();
 	state.requestVersions ??= new Map();
-	state.pendingExplicitItemCodes ??= new Set();
 
 	function finite(value) {
 		if (value === null || value === undefined || value === "") return null;
@@ -266,8 +265,7 @@ frappe.provide("stock_additional.operational_uom");
 
 					if (field === "item_code") {
 						if (!shouldApply(row)) return result;
-						if (state.pendingExplicitItemCodes.has(row.item_code)) {
-							state.pendingExplicitItemCodes.delete(row.item_code);
+						if (state.consumePendingExplicitItemCode?.(row.item_code)) {
 							state.markExplicit(row);
 							return result;
 						}

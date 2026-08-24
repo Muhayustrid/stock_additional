@@ -6,7 +6,13 @@ const vm = require("node:vm");
 
 const ASSET_ROOT = path.resolve(__dirname, "../../public/js/operational_uom");
 
-function loadOperationalUOM({ scannerClass, pointOfSale = false, pointOfSalePage, posController } = {}) {
+function loadOperationalUOM({
+	scannerClass,
+	pointOfSale = false,
+	pointOfSalePage,
+	posController,
+	posItemSelector,
+} = {}) {
 	const context = {
 		console,
 		Map,
@@ -37,7 +43,7 @@ function loadOperationalUOM({ scannerClass, pointOfSale = false, pointOfSalePage
 			"point-of-sale": { on_page_load: pointOfSalePage || (() => undefined) },
 		};
 		context.frappe.require = (_asset, callback) => callback?.();
-		context.erpnext.PointOfSale = { Controller: posController };
+		context.erpnext.PointOfSale = { Controller: posController, ItemSelector: posItemSelector };
 	}
 
 	vm.createContext(context);
@@ -339,7 +345,7 @@ test("item_code wrapper preserves barcode and pending explicit UOM choices", asy
 	context.frappe.model = { set_value: () => { throw new Error("explicit UOM must not set"); } };
 	const state = context.stock_additional.operational_uom;
 	state.markExplicit(rows[0]);
-	state.pendingExplicitItemCodes.add("ITEM-2");
+	state.reservePendingExplicitItemCode("ITEM-2");
 	state.install_transaction_adapter(frm);
 
 	await frm.cscript.item_code(frm.doc, "Sales Invoice Item", "ROW-BARCODE");
@@ -351,21 +357,24 @@ test("item_code wrapper preserves barcode and pending explicit UOM choices", asy
 	assert.equal(state.pendingExplicitItemCodes.has("ITEM-2"), false);
 });
 
-test("POS barcode explicitness requires barcode and conversion factor", () => {
+test("POS barcode explicitness requires a barcode and positive conversion factor", () => {
 	const { isExplicitPOSBarcode } = loadOperationalUOM({ pointOfSale: true }).stock_additional.operational_uom;
 
 	assert.equal(isExplicitPOSBarcode({ barcode: "B-1", conversion_factor: 12 }), true);
 	assert.equal(isExplicitPOSBarcode({ batch_no: "LOT-1", uom: "Pcs" }), false);
 	assert.equal(isExplicitPOSBarcode({ barcode: "B-2", uom: "Pcs" }), false);
+	assert.equal(isExplicitPOSBarcode({ item_code: "ITEM-1", barcode: "B-3", conversion_factor: 0 }), false);
+	assert.equal(isExplicitPOSBarcode({ item_code: "ITEM-1", barcode: "B-4", conversion_factor: -1 }), false);
+	assert.equal(isExplicitPOSBarcode({ barcode: "B-5", conversion_factor: "not-a-number" }), false);
 });
 
-test("POS pending explicit markers are cleaned after add_item resolves or rejects", async () => {
+test("POS pending explicit markers are cleaned after on_cart_update resolves or rejects", async () => {
 	const events = [];
 	let reject = false;
 	const rejection = new Error("POS add failed");
 	let state;
 	class Controller {
-		add_item(args) {
+		on_cart_update(args) {
 			const itemCode = args?.item?.item_code;
 			events.push({ itemCode, pending: state.pendingExplicitItemCodes.has(itemCode) });
 			return reject ? Promise.reject(rejection) : Promise.resolve("added");
@@ -389,44 +398,229 @@ test("POS pending explicit markers are cleaned after add_item resolves or reject
 	assert.deepEqual(pageCalls, [{ thisValue: pageThis, args: ["wrapper"] }]);
 
 	const controller = new context.erpnext.PointOfSale.Controller();
-	await assert.doesNotReject(controller.add_item({ item: { item_code: "ITEM-1", barcode: "B-1", conversion_factor: 12 } }));
+	await assert.doesNotReject(
+		controller.on_cart_update({ item: { item_code: "ITEM-1", barcode: "B-1", conversion_factor: 12 } }),
+	);
 	assert.deepEqual(events, [{ itemCode: "ITEM-1", pending: true }]);
 	assert.equal(state.pendingExplicitItemCodes.has("ITEM-1"), false);
 
 	reject = true;
 	await assert.rejects(
-		controller.add_item({ item: { item_code: "ITEM-2", barcode: "B-2", conversion_factor: 24 } }),
+		controller.on_cart_update({ item: { item_code: "ITEM-2", barcode: "B-2", conversion_factor: 24 } }),
 		rejection,
 	);
 	assert.deepEqual(events[1], { itemCode: "ITEM-2", pending: true });
 	assert.equal(state.pendingExplicitItemCodes.has("ITEM-2"), false);
 });
 
-test("POS pending explicit marker survives overlapping additions of the same item", async () => {
+test("POS pending tokens survive overlapping additions and are consumed by each transaction row", async () => {
 	const deferred = [];
-	let state;
+	const rows = [];
+	let context;
+	let frm;
 	class Controller {
-		add_item() {
+		constructor(wrapper) {
+			this.frm = wrapper.frm;
+		}
+
+		on_cart_update(args) {
+			const row = {
+				name: `ROW-POS-${rows.length + 1}`,
+				doctype: "POS Invoice Item",
+				__islocal: true,
+				item_code: args.item.item_code,
+				uom: args.item.uom,
+			};
+			rows.push(row);
+			this.frm.doc.items.push(row);
+			this.frm.script_manager.trigger("item_code", row.doctype, row.name);
 			return new Promise((resolve) => deferred.push(resolve));
 		}
 	}
-	const context = loadOperationalUOM({ pointOfSale: true, posController: Controller });
-	state = context.stock_additional.operational_uom;
-	context.frappe.pages["point-of-sale"].on_page_load({});
-	const controller = new context.erpnext.PointOfSale.Controller();
-	const item = { item_code: "ITEM-SAME", barcode: "B-SAME", conversion_factor: 12 };
+	frm = {
+		doc: { doctype: "POS Invoice", items: [] },
+		cscript: { item_code: () => undefined },
+	};
+	context = loadOperationalUOM({
+		pointOfSale: true,
+		posController: Controller,
+		pointOfSalePage(wrapper) {
+			wrapper.pos = new context.erpnext.PointOfSale.Controller(wrapper);
+		},
+	});
+	const state = context.stock_additional.operational_uom;
+	context.frappe.get_doc = (_doctype, name) => frm.doc.items.find((row) => row.name === name);
+	context.frappe.after_server_call = async () => {};
+	frm.script_manager = {
+		trigger: (_field, _doctype, name) => frm.cscript.item_code(frm.doc, "POS Invoice Item", name),
+	};
+	const posWrapper = { frm };
+	context.frappe.pages["point-of-sale"].on_page_load(posWrapper);
+	const controller = posWrapper.pos;
+	const item = { item_code: "ITEM-SAME", barcode: "B-SAME", conversion_factor: 12, uom: "POS Box" };
 
-	const first = controller.add_item({ item });
-	const second = controller.add_item({ item });
-	assert.equal(state.pendingExplicitItemCodes.has("ITEM-SAME"), true);
+	const first = controller.on_cart_update({ item });
+	const second = controller.on_cart_update({ item });
+	await new Promise((resolve) => setTimeout(resolve, 0));
+	assert.equal(state.explicitRows.has("ROW-POS-1"), true);
+	assert.equal(state.explicitRows.has("ROW-POS-2"), true);
+	assert.equal(state.pendingExplicitItemCodes.has("ITEM-SAME"), false);
 
 	deferred[0]();
 	await first;
-	assert.equal(state.pendingExplicitItemCodes.has("ITEM-SAME"), true);
+	assert.equal(state.pendingExplicitItemCodes.has("ITEM-SAME"), false);
 
 	deferred[1]();
 	await second;
 	assert.equal(state.pendingExplicitItemCodes.has("ITEM-SAME"), false);
+});
+
+test("POS producer cleanup releases only its own unconsumed token", async () => {
+	const deferred = [];
+	class Controller {
+		on_cart_update() {
+			return new Promise((resolve) => deferred.push(resolve));
+		}
+	}
+	const context = loadOperationalUOM({ pointOfSale: true, posController: Controller });
+	const state = context.stock_additional.operational_uom;
+	context.frappe.pages["point-of-sale"].on_page_load({});
+	const controller = new context.erpnext.PointOfSale.Controller();
+	const item = { item_code: "ITEM-CLEANUP", barcode: "B-CLEANUP", conversion_factor: 12 };
+
+	const first = controller.on_cart_update({ item });
+	const second = controller.on_cart_update({ item });
+	assert.equal(state.pendingExplicitItemCodes.has("ITEM-CLEANUP"), true);
+
+	deferred[0]();
+	await first;
+	assert.equal(state.pendingExplicitItemCodes.has("ITEM-CLEANUP"), true);
+
+	deferred[1]();
+	await second;
+	assert.equal(state.pendingExplicitItemCodes.has("ITEM-CLEANUP"), false);
+});
+
+test("POS controller installs the transaction adapter on its internal form before core events", async () => {
+	const events = [];
+	let context;
+	const row = {
+		name: "ROW-INTERNAL-FRM",
+		doctype: "POS Invoice Item",
+		__islocal: true,
+		item_code: "ITEM-INTERNAL",
+		uom: "POS Box",
+	};
+	const frm = {
+		doc: { doctype: "POS Invoice", items: [row] },
+		cscript: {
+			item_code() {
+				events.push("core-item-code");
+			},
+		},
+	};
+	frm.script_manager = {
+		trigger: (_field, _doctype, name) => frm.cscript.item_code(frm.doc, "POS Invoice Item", name),
+	};
+	class Controller {
+		constructor(wrapper) {
+			this.frm = wrapper.frm;
+		}
+
+		on_cart_update(args) {
+			events.push("core-on-cart-update");
+			return this.frm.script_manager.trigger("item_code", args.item.doctype, row.name);
+		}
+	}
+	context = loadOperationalUOM({
+		pointOfSale: true,
+		posController: Controller,
+		pointOfSalePage(wrapper) {
+			wrapper.pos = new context.erpnext.PointOfSale.Controller(wrapper);
+		},
+	});
+	const state = context.stock_additional.operational_uom;
+	context.frappe.get_doc = (_doctype, name) => (name === row.name ? row : undefined);
+	context.frappe.after_server_call = async () => {};
+	const originalInstall = state.install_transaction_adapter;
+	state.install_transaction_adapter = (candidate) => {
+		assert.equal(candidate, frm);
+		events.push("install-transaction-adapter");
+		return originalInstall(candidate);
+	};
+
+	const wrapper = { frm };
+	const page = context.frappe.pages["point-of-sale"];
+	page.on_page_load(wrapper);
+	const controller = wrapper.pos;
+	await controller.on_cart_update({
+		item: { item_code: row.item_code, barcode: "B-INTERNAL", conversion_factor: 12, doctype: row.doctype },
+	});
+
+	assert.deepEqual(events, ["install-transaction-adapter", "core-on-cart-update", "core-item-code"]);
+	assert.equal(state.explicitRows.has(row.name), true);
+});
+
+test("POS item selector restores explicit barcode data from the selected search result", () => {
+	const selected = [];
+	class ItemSelector {
+		constructor({ events }) {
+			this.events = events;
+			this.items = [
+				{
+					item_code: "ITEM-SELECTED",
+					barcode: "B-SELECTED",
+					conversion_factor: 12,
+					batch_no: "BATCH-1",
+				},
+			];
+			this.bind_events();
+		}
+
+		bind_events() {
+			this.click = () =>
+				this.events.item_selected({
+					field: "qty",
+					value: "+1",
+					item: {
+						item_code: "ITEM-SELECTED",
+						batch_no: "BATCH-1",
+						serial_no: undefined,
+						uom: "Box",
+						rate: 100,
+						stock_uom: "Pcs",
+					},
+				});
+		}
+	}
+	class Controller {}
+	const context = loadOperationalUOM({
+		pointOfSale: true,
+		posController: Controller,
+		posItemSelector: ItemSelector,
+		pointOfSalePage() {},
+	});
+	context.frappe.pages["point-of-sale"].on_page_load({});
+	const selector = new context.erpnext.PointOfSale.ItemSelector({
+		events: { item_selected: (args) => selected.push(args) },
+	});
+	selector.click();
+
+	assert.deepEqual(JSON.parse(JSON.stringify(selected)), [
+		{
+			field: "qty",
+			value: "+1",
+			item: {
+				item_code: "ITEM-SELECTED",
+				batch_no: "BATCH-1",
+				uom: "Box",
+				rate: 100,
+				stock_uom: "Pcs",
+				barcode: "B-SELECTED",
+				conversion_factor: 12,
+			},
+		},
+	]);
 });
 
 test("item_code wrapper rechecks linked and serialized rows after core details", async () => {
@@ -582,11 +776,17 @@ test("barcode intent is explicit before scanner set_item triggers item_code", as
 	const scanner = new context.erpnext.utils.BarcodeScanner({ frm });
 
 	await assert.doesNotReject(
-		scanner.update_table({ item_code: "ITEM-1", barcode: "ITEM-BARCODE", uom: "Box" }),
+		scanner.update_table({
+			item_code: "ITEM-1",
+			barcode: "ITEM-BARCODE",
+			uom: "Box",
+			conversion_factor: 12,
+		}),
 	);
 	assert.equal(resolverCalls, 0);
 	assert.equal(row.uom, "Box");
 	assert.equal(state.explicitRows.has(row.name), true);
+	assert.equal(state.pendingExplicitItemCodes.has("ITEM-1"), false);
 });
 
 test("stale warehouse responses cannot overwrite the latest row request", async () => {
@@ -787,7 +987,12 @@ test("rejected scanner UOM clears applying and scan association state", async ()
 
 	let rejection;
 	try {
-		await scanner.update_table({ item_code: "ITEM-1", barcode: "REUSED-BARCODE", uom: "Box" });
+		await scanner.update_table({
+			item_code: "ITEM-1",
+			barcode: "REUSED-BARCODE",
+			uom: "Box",
+			conversion_factor: 12,
+		});
 	} catch (error) {
 		rejection = error;
 	}
@@ -795,6 +1000,7 @@ test("rejected scanner UOM clears applying and scan association state", async ()
 	const rejectedRow = rows[0];
 	assert.equal(rejectedApplying, true);
 	assert.equal(state.applyingRows.has(rejectedRow.name), false);
+	assert.equal(state.pendingExplicitItemCodes.has("ITEM-1"), false);
 
 	rejectedRow.barcode = null;
 	await scanner.set_barcode_uom(rejectedRow, "Manual");
@@ -882,7 +1088,12 @@ test("barcode UOM is marked before the original row handler runs", async () => {
 	state.install_scanner_adapter(frm);
 	const scanner = new context.erpnext.utils.BarcodeScanner({ frm });
 
-	const barcodeRow = await scanner.update_table({ item_code: "ITEM-1", barcode: "ITEM-BARCODE", uom: "Box" });
+	const barcodeRow = await scanner.update_table({
+		item_code: "ITEM-1",
+		barcode: "ITEM-BARCODE",
+		uom: "Box",
+		conversion_factor: 12,
+	});
 	assert.equal(explicitSeenByOriginal, true);
 	assert.equal(defaultMutatedRow, false);
 	assert.equal(barcodeRow.uom, "Box");
@@ -923,7 +1134,12 @@ test("overlapping scans keep barcode and batch markers on their own rows", async
 	context.stock_additional.operational_uom.install_scanner_adapter(frm);
 	const scanner = new context.erpnext.utils.BarcodeScanner({ frm });
 
-	const barcodeScan = scanner.update_table({ item_code: "ITEM-1", barcode: "ITEM-BARCODE", uom: "Box" });
+	const barcodeScan = scanner.update_table({
+		item_code: "ITEM-1",
+		barcode: "ITEM-BARCODE",
+		uom: "Box",
+		conversion_factor: 12,
+	});
 	const batchScan = scanner.update_table({ item_code: "ITEM-1", batch_no: "BATCH-1", uom: "Carton" });
 	assert.equal(deferred.length, 2);
 

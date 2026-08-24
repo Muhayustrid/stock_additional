@@ -4,47 +4,88 @@ frappe.provide("stock_additional.operational_uom");
 	const state = globalThis.stock_additional.operational_uom;
 	const pageAdapterMarker = Symbol.for("stock_additional.operational_uom.pos_page_adapter");
 	const controllerAdapterMarker = Symbol.for("stock_additional.operational_uom.pos_controller_adapter");
-	const pendingExplicitCounts = (state.pendingExplicitCounts ??= new Map());
-
-	state.pendingExplicitItemCodes ??= new Set();
+	const selectorAdapterMarker = Symbol.for("stock_additional.operational_uom.pos_selector_adapter");
+	const selectorInstanceMarker = Symbol.for("stock_additional.operational_uom.pos_selector_instance_adapter");
 
 	function isExplicitPOSBarcode(item) {
-		return Boolean(item?.barcode && item?.conversion_factor);
+		const factor = Number(item?.conversion_factor);
+		return Boolean(item?.barcode && Number.isFinite(factor) && factor > 0);
 	}
 
-	function markPending(itemCode) {
-		if (!itemCode) return false;
-		pendingExplicitCounts.set(itemCode, (pendingExplicitCounts.get(itemCode) || 0) + 1);
-		state.pendingExplicitItemCodes.add(itemCode);
-		return true;
+	function selectedItem(selector, args) {
+		const item = args?.item;
+		const items = selector?.items;
+		if (!item?.item_code || !Array.isArray(items)) return;
+
+		const normalize = (value) => (value === "" || value === null || value === "undefined" ? undefined : value);
+		const exact = items.find(
+			(candidate) =>
+				candidate?.item_code === item.item_code &&
+				normalize(candidate.batch_no) === normalize(item.batch_no) &&
+				normalize(candidate.uom) === normalize(item.uom),
+		);
+		return exact || items.find((candidate) => candidate?.item_code === item.item_code);
 	}
 
-	function clearPending(itemCode) {
-		if (!itemCode) return;
-		const count = pendingExplicitCounts.get(itemCode) || 0;
-		if (count > 1) {
-			pendingExplicitCounts.set(itemCode, count - 1);
-			state.pendingExplicitItemCodes.add(itemCode);
-			return;
-		}
-		pendingExplicitCounts.delete(itemCode);
-		state.pendingExplicitItemCodes.delete(itemCode);
+	function enrichSelectedItem(selector, args) {
+		const item = selectedItem(selector, args);
+		if (!isExplicitPOSBarcode(item)) return args;
+		return {
+			...args,
+			item: {
+				...args.item,
+				barcode: item.barcode,
+				conversion_factor: item.conversion_factor,
+			},
+		};
+	}
+
+	function patchItemSelector() {
+		const prototype = globalThis.erpnext?.PointOfSale?.ItemSelector?.prototype;
+		if (!prototype || prototype[selectorAdapterMarker]) return;
+
+		const originalBindEvents = prototype.bind_events;
+		if (typeof originalBindEvents !== "function") return;
+
+		prototype.bind_events = function (...args) {
+			if (!this[selectorInstanceMarker] && typeof this.events?.item_selected === "function") {
+				const events = this.events;
+				const originalItemSelected = events.item_selected;
+				this.events = {
+					...events,
+					item_selected: (eventArgs) =>
+						originalItemSelected.call(this.events, enrichSelectedItem(this, eventArgs)),
+				};
+				Object.defineProperty(this, selectorInstanceMarker, { value: true });
+			}
+			return originalBindEvents.apply(this, args);
+		};
+		Object.defineProperty(prototype, selectorAdapterMarker, { value: true });
 	}
 
 	function patchController() {
 		const prototype = globalThis.erpnext?.PointOfSale?.Controller?.prototype;
 		if (!prototype || prototype[controllerAdapterMarker]) return;
 
-		const method = typeof prototype.add_item === "function" ? "add_item" : "on_cart_update";
-		const originalAddItem = prototype[method];
+		const method =
+			typeof prototype.on_cart_update === "function"
+				? "on_cart_update"
+				: typeof prototype.add_item === "function"
+					? "add_item"
+					: undefined;
+		const originalAddItem = method && prototype[method];
 		if (typeof originalAddItem !== "function") return;
 
 		prototype[method] = function (...args) {
+			state.install_transaction_adapter?.(this.frm);
 			const item = args[0]?.item;
 			const itemCode = item?.item_code;
-			const pending = isExplicitPOSBarcode(item) && markPending(itemCode);
+			const token =
+				itemCode && isExplicitPOSBarcode(item)
+					? state.reservePendingExplicitItemCode?.(itemCode)
+					: undefined;
 			const cleanup = () => {
-				if (pending) clearPending(itemCode);
+				if (token) state.releasePendingExplicitItemCode?.(token);
 			};
 
 			let result;
@@ -62,6 +103,11 @@ frappe.provide("stock_additional.operational_uom");
 		Object.defineProperty(prototype, controllerAdapterMarker, { value: true });
 	}
 
+	function patchBundle() {
+		patchController();
+		patchItemSelector();
+	}
+
 	state.isExplicitPOSBarcode = isExplicitPOSBarcode;
 
 	const page = globalThis.frappe?.pages?.["point-of-sale"];
@@ -70,7 +116,7 @@ frappe.provide("stock_additional.operational_uom");
 	const originalPageLoad = page.on_page_load;
 	page.on_page_load = function (...args) {
 		const result = originalPageLoad.apply(this, args);
-		globalThis.frappe.require("point-of-sale.bundle.js", patchController);
+		globalThis.frappe.require?.("point-of-sale.bundle.js", patchBundle);
 		return result;
 	};
 	Object.defineProperty(page, pageAdapterMarker, { value: true });
