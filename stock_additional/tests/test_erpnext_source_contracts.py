@@ -13,6 +13,19 @@ class TestERPNextSourceContracts(IntegrationTestCase):
 		for method in ("scan_api_call(input, callback)", "update_table(data)", "set_barcode_uom(row, uom)"):
 			self.assertIn(method, text, f"SOURCE CONTRACT: missing BarcodeScanner method {method}")
 
+	def test_barcode_scanner_sets_barcode_before_item(self):
+		source = Path(erpnext.__file__).parent / "public/js/utils/barcode_scanner.js"
+		text = source.read_text()
+		start = text.index("\tupdate_table(data)")
+		end = text.index("\n\t// batch and serial selector", start)
+		update_table = text[start:end]
+
+		self.assertLess(
+			update_table.index("this.set_barcode(row, barcode)"),
+			update_table.index("this.set_item(row, item_code, barcode, batch_no, serial_no)"),
+			"SOURCE CONTRACT: BarcodeScanner.update_table must set barcode before item",
+		)
+
 	def test_transaction_adapter_pins_handler_order_and_row_methods(self):
 		script_manager = Path(frappe.__file__).parent / "public/js/frappe/form/script_manager.js"
 		script_text = script_manager.read_text()

@@ -646,6 +646,81 @@ test("batch scanner UOM set_value stays automatic through the wrapped uom event"
 	]);
 });
 
+test("rejected scanner UOM clears applying and scan association state", async () => {
+	let context;
+	let rowNumber = 0;
+	const rows = [];
+	let rejectedApplying;
+	let manualApplying;
+	let secondScanApplying;
+	let rejectCore = true;
+	const coreError = new Error("core scanner UOM failed");
+	const scannerClass = class BarcodeScanner {
+		constructor({ frm }) {
+			this.frm = frm;
+			this.items_table_name = "items";
+		}
+
+		update_table(data) {
+			const row = {
+				name: `ROW-REJECTION-${++rowNumber}`,
+				doctype: "Sales Invoice Item",
+				__islocal: true,
+				item_code: "ITEM-1",
+				barcode: null,
+				uom: null,
+			};
+			rows.push(row);
+			this.set_barcode(row, data.barcode);
+			return this.set_barcode_uom(row, data.uom).then(() => row);
+		}
+
+		set_barcode(row, barcode) {
+			row.barcode = barcode;
+		}
+
+		set_barcode_uom(row, uom) {
+			const state = context.stock_additional.operational_uom;
+			if (row === rows[0] && rejectCore) {
+				rejectCore = false;
+				rejectedApplying = state.applyingRows.has(row.name);
+				return Promise.reject(coreError);
+			}
+			if (row === rows[1]) secondScanApplying = state.applyingRows.has(row.name);
+			else manualApplying = state.applyingRows.has(row.name);
+			row.uom = uom;
+			return Promise.resolve();
+		}
+	};
+	context = loadOperationalUOM({ scannerClass });
+	const frm = { doc: { doctype: "Sales Invoice", set_warehouse: "Stores - C" } };
+	const state = context.stock_additional.operational_uom;
+	state.install_scanner_adapter(frm);
+	const scanner = new context.erpnext.utils.BarcodeScanner({ frm });
+
+	let rejection;
+	try {
+		await scanner.update_table({ item_code: "ITEM-1", barcode: "REUSED-BARCODE", uom: "Box" });
+	} catch (error) {
+		rejection = error;
+	}
+	assert.equal(rejection, coreError);
+	const rejectedRow = rows[0];
+	assert.equal(rejectedApplying, true);
+	assert.equal(state.applyingRows.has(rejectedRow.name), false);
+
+	rejectedRow.barcode = null;
+	await scanner.set_barcode_uom(rejectedRow, "Manual");
+	assert.equal(manualApplying, false);
+	assert.equal(state.applyingRows.has(rejectedRow.name), false);
+
+	const nextRow = await scanner.update_table({ item_code: "ITEM-1", barcode: "REUSED-BARCODE" });
+	assert.equal(secondScanApplying, false);
+	assert.equal(nextRow.uom, undefined);
+	assert.equal(state.explicitRows.has(nextRow.name), false);
+	assert.equal(state.applyingRows.has(nextRow.name), false);
+});
+
 test("scanner context prefers last scanned, row, then parent warehouse", () => {
 	const context = loadOperationalUOM({
 		scannerClass: class BarcodeScanner {},
