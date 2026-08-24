@@ -135,6 +135,7 @@ test("Batch refresh renders only the latest response and escapes display text", 
 
 function loadOperationalUOM({
 	scannerClass,
+	selectorClass,
 	pointOfSale = false,
 	pointOfSalePage,
 	posController,
@@ -165,6 +166,9 @@ function loadOperationalUOM({
 	if (scannerClass) {
 		context.erpnext.utils.BarcodeScanner = scannerClass;
 	}
+	if (selectorClass) {
+		context.erpnext.SerialBatchPackageSelector = selectorClass;
+	}
 	if (pointOfSale) {
 		context.frappe.pages = {
 			"point-of-sale": { on_page_load: pointOfSalePage || (() => undefined) },
@@ -175,6 +179,7 @@ function loadOperationalUOM({
 
 	vm.createContext(context);
 	const filenames = ["core.js", "scanner.js", "transaction.js"];
+	if (selectorClass) filenames.push("selector.js");
 	if (pointOfSale) filenames.push("point_of_sale.js");
 	for (const filename of filenames) {
 		const source = fs.readFileSync(path.join(ASSET_ROOT, filename), "utf8");
@@ -208,6 +213,262 @@ function installFormatter(context, precision = 3) {
 		});
 	};
 }
+
+function selectorFixture({ item, resolver } = {}) {
+	let runtime;
+	const coreCalls = [];
+	const bundleCalls = [];
+
+	class Dialog {
+		constructor(options) {
+			this.options = options;
+			this.fields = options.fields;
+			this.values = {};
+			this.fields_dict = {};
+			for (const field of this.fields) {
+				if (!field.fieldname) continue;
+				this.fields_dict[field.fieldname] = {
+					df: field,
+					set_value: (value) => this.set_value(field.fieldname, value),
+				};
+				if (field.default !== undefined) this.values[field.fieldname] = field.default;
+				if (field.fieldname === "entries") {
+					field.data ||= [];
+					this.values.entries = field.data;
+					this.fields_dict.entries.grid = {
+						refresh: () => undefined,
+						set_value: (name, value, row) => {
+							row[name] = value;
+						},
+					};
+				}
+			}
+			this.$wrapper = { find: () => ({ css: () => undefined }) };
+		}
+
+		show() {}
+
+		hide() {}
+
+		get_value(name) {
+			return this.values[name];
+		}
+
+		get_values() {
+			return { ...this.values, entries: this.fields_dict.entries?.df.data || [] };
+		}
+
+		set_value(name, value) {
+			this.values[name] = value;
+			return Promise.resolve(value);
+		}
+	}
+
+	class CoreSelector {
+		constructor(frm, selectorItem, callback) {
+			this.frm = frm;
+			this.item = selectorItem;
+			this.qty = selectorItem.qty;
+			this.callback = callback;
+			this.make();
+		}
+
+		make() {
+			coreCalls.push("make");
+			this.dialog = new runtime.frappe.ui.Dialog({
+				fields: this.get_dialog_fields(),
+				primary_action: () => this.update_bundle_entries(),
+			});
+			this.dialog.show();
+			this.dialog.set_value("qty", Math.abs(this.item.stock_qty || this.item.transfer_qty || this.item.qty));
+			return "core-make";
+		}
+
+		get_dialog_fields() {
+			return [
+				{
+					fieldtype: "Link",
+					fieldname: "warehouse",
+					default: this.item.warehouse,
+					onchange: () => this.get_auto_data(),
+				},
+				...this.get_filter_fields(),
+				{
+					fieldname: "entries",
+					fieldtype: "Table",
+					data: [],
+					fields: this.get_dialog_table_fields(),
+				},
+			];
+		}
+
+		get_filter_fields() {
+			return [
+				{ fieldtype: "Float", fieldname: "qty", onchange: () => this.get_auto_data() },
+				{ fieldtype: "Select", fieldname: "based_on", default: "FIFO" },
+			];
+		}
+
+		get_dialog_table_fields() {
+			return [
+				{ fieldtype: "Link", fieldname: "batch_no" },
+				{ fieldtype: "Float", fieldname: "qty" },
+			];
+		}
+
+		get_auto_data() {
+			coreCalls.push("get_auto_data");
+			return Promise.resolve("auto-data");
+		}
+
+		get_batch_qty(batchNo, callback) {
+			coreCalls.push(["get_batch_qty", batchNo]);
+			callback(25);
+			return "batch-qty";
+		}
+
+		set_data(data) {
+			coreCalls.push(["set_data", data]);
+			this.dialog.fields_dict.entries.df.data.push(...data);
+			return "set-data";
+		}
+
+		update_bundle_entries() {
+			const entries = this.dialog.get_values().entries;
+			return runtime.frappe
+				.call({
+					method: "erpnext.stock.doctype.serial_and_batch_bundle.serial_and_batch_bundle.add_serial_batch_ledgers",
+					args: { entries, child_row: this.item, warehouse: this.dialog.get_value("warehouse") },
+				})
+				.then((result) => {
+					bundleCalls.push(result);
+					return result;
+				});
+		}
+	}
+
+	const context = loadOperationalUOM({ selectorClass: CoreSelector });
+	runtime = context;
+	context.__ = (text) => text;
+	context.flt = Number;
+	context.frappe.ui = { Dialog };
+	context.frappe.model = { set_value: () => Promise.resolve() };
+	context.frappe.call = (options) => {
+		bundleCalls.push(options);
+		return Promise.resolve({ message: { ok: true } });
+	};
+	context.frappe.xcall = async (method, args) => {
+		coreCalls.push({ method, args });
+		return resolver(args);
+	};
+	context.frappe.get_precision = () => 3;
+	context.frappe.format = (value, _df, options = {}) => {
+		const digits = options.always_show_decimals ? 3 : 0;
+		return Number(value).toLocaleString("en-US", {
+			minimumFractionDigits: digits,
+			maximumFractionDigits: 3,
+		});
+	};
+
+	const selectorItem = item || {
+		item_code: "ITEM-1",
+		uom: "Pack",
+		stock_uom: "Pcs",
+		conversion_factor: 12,
+		qty: 2,
+		stock_qty: 24,
+		has_batch_no: true,
+		has_serial_no: false,
+		type_of_transaction: "Outward",
+		warehouse: "Stores - C",
+	};
+	const selector = new context.erpnext.SerialBatchPackageSelector(
+		{ doc: { doctype: "Delivery Note", company: "Company - C" } },
+		selectorItem,
+		() => undefined,
+	);
+	installFormatter(context);
+	return { context, selector, coreCalls, bundleCalls, Dialog };
+}
+
+test("selector converts operational input while keeping bundle entries in Stock UOM", async () => {
+	const entries = [{ batch_no: "BATCH-1", qty: 25 }];
+	const fixture = selectorFixture({ resolver: () => resolved({ warehouse: "Stores - C" }) });
+	const { context, selector, bundleCalls } = fixture;
+	selector.dialog.fields_dict.entries.df.data.push(...entries);
+	await Promise.resolve();
+
+	const operationalField = selector.dialog.fields_dict.operational_qty.df;
+	assert.equal(operationalField.hidden, undefined);
+	await selector.dialog.set_value("operational_qty", 2.5);
+	await operationalField.onchange.call(selector);
+	assert.equal(selector.dialog.get_value("qty"), 30);
+	assert.equal(selector.dialog.get_value("stock_qty_equivalent"), "30 Pcs");
+	assert.equal(selector.item.uom, "Pack");
+	assert.equal(selector.item.conversion_factor, 12);
+
+	const tableFields = selector.dialog.fields_dict.entries.df.fields;
+	assert.equal(tableFields.find((field) => field.fieldname === "operational_available_qty").read_only, 1);
+	assert.equal(
+		selector.dialog.fields_dict.entries.df.data[0].operational_available_qty,
+		"2 Pack + 1 Pcs (25 Pcs)",
+	);
+	assert.equal(selector.dialog.fields_dict.entries.df.data[0].operational_uom, "Pack");
+	assert.equal(selector.dialog.fields_dict.entries.df.data[0].qty, 25);
+
+	await selector.dialog.options.primary_action();
+	const bundleCall = bundleCalls.find((call) => call?.method?.endsWith("add_serial_batch_ledgers"));
+	assert.equal(bundleCall.args.entries, selector.dialog.fields_dict.entries.df.data);
+	assert.equal(bundleCall.args.entries[0].qty, 25);
+});
+
+test("selector availability uses the current Warehouse UOM without changing row UOM", async () => {
+	const pending = new Map();
+	const fixture = selectorFixture({
+		resolver: (args) => new Promise((resolve) => pending.set(args.warehouse, resolve)),
+	});
+	const { selector } = fixture;
+	selector.dialog.fields_dict.entries.df.data.push({ batch_no: "BATCH-1", qty: 48 });
+	const warehouseField = selector.dialog.fields_dict.warehouse.df;
+	warehouseField.onchange.call(selector);
+	await Promise.resolve();
+	pending.get("Stores - C")({ warehouse: "Stores - C", uom: "Pack", stock_uom: "Pcs", conversion_factor: 12, must_be_whole_number: true });
+	await new Promise((resolve) => setImmediate(resolve));
+	assert.equal(selector.dialog.fields_dict.entries.df.data[0].operational_uom, "Pack");
+
+	await selector.dialog.set_value("warehouse", "Boxes - C");
+	warehouseField.onchange.call(selector);
+	await Promise.resolve();
+	pending.get("Boxes - C")({ warehouse: "Boxes - C", uom: "Box", stock_uom: "Pcs", conversion_factor: 24, must_be_whole_number: true });
+	await new Promise((resolve) => setImmediate(resolve));
+	assert.equal(selector.dialog.fields_dict.entries.df.data[0].operational_uom, "Box");
+	assert.equal(selector.dialog.fields_dict.entries.df.data[0].operational_available_qty, "2 Box (48 Pcs)");
+	assert.equal(selector.item.uom, "Pack");
+	assert.equal(selector.item.conversion_factor, 12);
+});
+
+test("serialized selector rows keep Stock UOM and hide operational controls", () => {
+	const fixture = selectorFixture({
+		item: {
+			item_code: "SERIAL-1",
+			uom: "Pcs",
+			stock_uom: "Pcs",
+			conversion_factor: 1,
+			qty: 2,
+			stock_qty: 2,
+			has_batch_no: false,
+			has_serial_no: true,
+			type_of_transaction: "Outward",
+			warehouse: "Stores - C",
+		},
+		resolver: () => resolved({ uom: "Box", conversion_factor: 24 }),
+	});
+	const fields = fixture.selector.dialog.fields;
+	assert.equal(fields.some((field) => field.fieldname === "operational_qty"), false);
+	assert.equal(fields.some((field) => field.fieldname === "operational_uom"), false);
+	assert.equal(fields.some((field) => field.fieldname === "stock_qty_equivalent"), false);
+	assert.equal(fixture.selector.dialog.get_value("qty"), 2);
+});
 
 test("new transaction rows are eligible only when unlinked and unserialized", () => {
 	const { shouldApply } = loadOperationalUOM().stock_additional.operational_uom;

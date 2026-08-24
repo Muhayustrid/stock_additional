@@ -53,6 +53,7 @@ TRANSACTION_ASSETS = [
 	"public/js/operational_uom/core.js",
 	"public/js/operational_uom/transaction.js",
 	"public/js/operational_uom/scanner.js",
+	"public/js/operational_uom/selector.js",
 ]
 
 doctype_js = {doctype: TRANSACTION_ASSETS for doctype in TRANSACTION_DOCTYPES}

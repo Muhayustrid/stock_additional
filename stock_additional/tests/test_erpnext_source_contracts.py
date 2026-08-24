@@ -6,6 +6,32 @@ from frappe.tests import IntegrationTestCase
 
 
 class TestERPNextSourceContracts(IntegrationTestCase):
+	def test_selector_adapter_pins_core_methods_and_bundle_call(self):
+		selector = Path(erpnext.__file__).parent / "public/js/utils/serial_no_batch_selector.js"
+		selector_text = selector.read_text()
+		methods = [
+			"\n\tget_filter_fields()",
+			"\n\tget_dialog_table_fields()",
+			"\n\tget_auto_data()",
+			"\n\tupdate_bundle_entries()",
+		]
+		for method in methods:
+			self.assertIn(method, selector_text, f"SOURCE CONTRACT: missing selector method {method}")
+		self.assertIn("add_serial_batch_ledgers", selector_text)
+		self.assertIn("entries: entries", selector_text)
+		self.assertLess(
+			selector_text.index(methods[0]),
+			selector_text.index(methods[1]),
+		)
+		self.assertLess(
+			selector_text.index(methods[1]),
+			selector_text.index(methods[2]),
+		)
+		self.assertLess(
+			selector_text.index(methods[2]),
+			selector_text.index(methods[3]),
+		)
+
 	def test_batch_adapters_pin_core_sources(self):
 		batch_js = Path(erpnext.__file__).parent / "stock/doctype/batch/batch.js"
 		batch_js_text = batch_js.read_text()
