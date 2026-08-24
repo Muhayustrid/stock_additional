@@ -34,7 +34,7 @@ class TestStockAdditionalShell(unittest.TestCase):
 		)
 		self.assertEqual(
 			hooks.doc_events,
-			{"Item": {"validate": "stock_additional.uom.validate_item_custom_uom"}},
+			{"Item": {"validate": "stock_additional.uom.validate_item_operational_uoms"}},
 		)
 		self.assertEqual(
 			hooks.fixtures,

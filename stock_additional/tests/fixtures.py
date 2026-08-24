@@ -15,6 +15,7 @@ import frappe
 BASE_UOM = "_Test SA Base UOM"
 CUSTOM_UOM = "_Test SA Custom UOM"
 ITEM_GROUP = "_Test SA Item Group"
+WAREHOUSE = "_Test SA Warehouse"
 
 
 def ensure_uom(uom_name: str) -> str:
@@ -32,6 +33,27 @@ def base_uom() -> str:
 def custom_uom() -> str:
 	"""A second UOM, distinct from :func:`base_uom`, for the custom-UOM field."""
 	return ensure_uom(CUSTOM_UOM)
+
+
+def warehouse() -> str:
+	"""Return a leaf Warehouse, reusing configured site data when available."""
+	existing = frappe.db.get_value("Warehouse", {"is_group": 0}, "name")
+	if existing:
+		return existing
+
+	company = frappe.db.get_value("Company", {}, "name")
+	parent = frappe.db.get_value("Warehouse", {"is_group": 1}, "name")
+	warehouse_doc = frappe.get_doc(
+		{
+			"doctype": "Warehouse",
+			"warehouse_name": WAREHOUSE,
+			"company": company,
+			"parent_warehouse": parent,
+			"is_group": 0,
+		}
+	)
+	warehouse_doc.insert(ignore_permissions=True)
+	return warehouse_doc.name
 
 
 def item_group() -> str:

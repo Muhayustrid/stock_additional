@@ -24,7 +24,7 @@ class TestStockHooks(IntegrationTestCase):
 		)
 		self.assertEqual(
 			hooks.doc_events,
-			{"Item": {"validate": "stock_additional.uom.validate_item_custom_uom"}},
+			{"Item": {"validate": "stock_additional.uom.validate_item_operational_uoms"}},
 		)
 
 	def test_scanner_signature_matches_core(self):

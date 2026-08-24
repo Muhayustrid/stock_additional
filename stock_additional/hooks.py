@@ -17,7 +17,7 @@ override_whitelisted_methods = {
 
 doc_events = {
 	"Item": {
-		"validate": "stock_additional.uom.validate_item_custom_uom",
+		"validate": "stock_additional.uom.validate_item_operational_uoms",
 	},
 }
 

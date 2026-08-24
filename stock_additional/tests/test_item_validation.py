@@ -4,138 +4,136 @@ import unittest
 import frappe
 from frappe.tests import IntegrationTestCase
 
+from stock_additional.exceptions import InvalidCustomUOMError, OperationalUOMCompatibilityError
 from stock_additional.tests import fixtures
-from stock_additional.uom import resolve_item_custom_uom, validate_item_custom_uom
+from stock_additional.uom import validate_item_operational_uoms
 
-# Pure in-memory doc stubs never reach the database, so their UOM names are
-# arbitrary labels rather than records that must exist.
-STUB_STOCK_UOM = "Gram"
-STUB_CUSTOM_UOM = "Carton"
+STOCK_UOM = "Pcs"
+CUSTOM_UOM = "Pack"
 
 
-def item_doc(*, custom_uom=None, uoms=None):
+def item_doc(*, custom_uom=None, overrides=None, uoms=None, has_serial_no=0):
 	return frappe._dict(
 		name="ITEM-1",
-		stock_uom=STUB_STOCK_UOM,
+		stock_uom=STOCK_UOM,
+		has_serial_no=has_serial_no,
 		custom_default_uom_warehouse=custom_uom,
+		custom_warehouse_uoms=[frappe._dict(row) for row in (overrides or [])],
 		uoms=[frappe._dict(row) for row in (uoms or [])],
 	)
 
 
-class TestValidateItemCustomUOM(unittest.TestCase):
+class TestValidateItemOperationalUOM(unittest.TestCase):
+	def test_compatibility_error_lists_missing_fields_in_order(self):
+		error = OperationalUOMCompatibilityError("Operational Stock Balance", {"warehouse", "stock_qty"})
+
+		self.assertEqual(error.missing_fields, {"warehouse", "stock_qty"})
+		self.assertIn("stock_qty, warehouse", str(error))
+
 	def test_validator_has_optional_method_default(self):
-		method = inspect.signature(validate_item_custom_uom).parameters["method"]
+		method = inspect.signature(validate_item_operational_uoms).parameters["method"]
 		self.assertIsNone(method.default)
 
-	def test_empty_custom_uom_passes(self):
-		self.assertIsNone(validate_item_custom_uom(item_doc(), method="validate"))
+	def test_empty_configuration_passes(self):
+		self.assertIsNone(validate_item_operational_uoms(item_doc(), method="validate"))
 
 	def test_stock_uom_equality_passes_without_conversion(self):
-		self.assertIsNone(validate_item_custom_uom(item_doc(custom_uom=STUB_STOCK_UOM), method="validate"))
+		item = item_doc(
+			custom_uom=STOCK_UOM,
+			overrides=[{"warehouse": "Stores - C", "uom": STOCK_UOM}],
+		)
+		self.assertIsNone(validate_item_operational_uoms(item, method="validate"))
 
-	def test_valid_differing_uom_passes(self):
-		self.assertIsNone(
-			validate_item_custom_uom(
+	def test_valid_global_and_override_uoms_pass(self):
+		item = item_doc(
+			custom_uom=CUSTOM_UOM,
+			overrides=[{"warehouse": "Stores - C", "uom": "Box"}],
+			uoms=[
+				{"uom": CUSTOM_UOM, "conversion_factor": 12},
+				{"uom": "Box", "conversion_factor": 24},
+			],
+		)
+		self.assertIsNone(validate_item_operational_uoms(item, method="validate"))
+
+	def test_missing_global_conversion_raises(self):
+		with self.assertRaises(InvalidCustomUOMError):
+			validate_item_operational_uoms(item_doc(custom_uom=CUSTOM_UOM), method="validate")
+
+	def test_non_positive_global_conversion_raises(self):
+		for factor in (0, -1):
+			with self.subTest(factor=factor), self.assertRaises(InvalidCustomUOMError):
+				validate_item_operational_uoms(
+					item_doc(
+						custom_uom=CUSTOM_UOM,
+						uoms=[{"uom": CUSTOM_UOM, "conversion_factor": factor}],
+					),
+					method="validate",
+				)
+
+	def test_missing_override_uom_raises_with_warehouse(self):
+		with self.assertRaises(InvalidCustomUOMError) as raised:
+			validate_item_operational_uoms(
+				item_doc(overrides=[{"warehouse": "Stores - C", "uom": None}]), method="validate"
+			)
+
+		self.assertEqual(raised.exception.warehouse, "Stores - C")
+
+	def test_invalid_override_factor_raises_with_warehouse(self):
+		with self.assertRaises(InvalidCustomUOMError) as raised:
+			validate_item_operational_uoms(
 				item_doc(
-					custom_uom=STUB_CUSTOM_UOM,
-					uoms=[{"uom": STUB_CUSTOM_UOM, "conversion_factor": 1000}],
+					overrides=[{"warehouse": "Stores - C", "uom": CUSTOM_UOM}],
+					uoms=[{"uom": CUSTOM_UOM, "conversion_factor": 0}],
 				),
 				method="validate",
 			)
-		)
 
-	def test_missing_differing_conversion_raises(self):
+		self.assertEqual(raised.exception.warehouse, "Stores - C")
+
+	def test_duplicate_override_warehouses_raise(self):
 		with self.assertRaises(frappe.ValidationError):
-			validate_item_custom_uom(item_doc(custom_uom=STUB_CUSTOM_UOM), method="validate")
+			validate_item_operational_uoms(
+				item_doc(
+					overrides=[
+						{"warehouse": "Stores - C", "uom": CUSTOM_UOM},
+						{"warehouse": "Stores - C", "uom": CUSTOM_UOM},
+					],
+					uoms=[{"uom": CUSTOM_UOM, "conversion_factor": 12}],
+				),
+				method="validate",
+			)
 
 
-def make_valid_item(*, custom_uom=None, factor=1.0):
-	stock_uom = fixtures.base_uom()
-	if custom_uom:
-		fixtures.ensure_uom(custom_uom)
+class TestItemOperationalUOMIntegration(IntegrationTestCase):
+	def setUp(self):
+		self.addCleanup(frappe.db.rollback)
+		super().setUp()
+		self.stock_uom = fixtures.base_uom()
+		self.custom_uom = fixtures.custom_uom()
+		self.item_group = fixtures.item_group()
 
-	item_code = f"TEST-ITEM-{frappe.generate_hash(length=10)}"
-	item = frappe.get_doc(
-		{
-			"doctype": "Item",
-			"item_code": item_code,
-			"item_name": item_code,
-			"item_group": fixtures.item_group(),
-			"stock_uom": stock_uom,
-			"custom_default_uom_warehouse": custom_uom,
-		}
-	)
-	if custom_uom and custom_uom != stock_uom:
-		item.append("uoms", {"uom": custom_uom, "conversion_factor": factor})
-	item.insert()
-	return item
-
-
-class TestItemCustomUOMIntegration(IntegrationTestCase):
-	def test_valid_document_saves(self):
-		item_empty = make_valid_item()
-		self.assertTrue(frappe.db.exists("Item", item_empty.name))
-
-		item_stock_uom = make_valid_item(custom_uom=fixtures.base_uom())
-		self.assertTrue(frappe.db.exists("Item", item_stock_uom.name))
-
-		item_differing = make_valid_item(custom_uom=fixtures.custom_uom(), factor=12)
-		self.assertTrue(frappe.db.exists("Item", item_differing.name))
-
-	def test_invalid_document_saves_rejected(self):
-		# NOTE: Rejection depends on Task 3 hook registration in hooks.py.
-		custom_uom = fixtures.custom_uom()
-
-		with self.assertRaises(frappe.ValidationError):
-			make_valid_item(custom_uom=custom_uom, factor=0)
-
-		with self.assertRaises(frappe.ValidationError):
-			make_valid_item(custom_uom=custom_uom, factor=-1)
-
-		code_missing = f"TEST-ITEM-{frappe.generate_hash(length=10)}"
-		item_missing = frappe.get_doc(
+	def make_item(self, factor=None):
+		item_code = f"TEST-ITEM-UOM-{frappe.generate_hash(length=10)}"
+		item = frappe.get_doc(
 			{
 				"doctype": "Item",
-				"item_code": code_missing,
-				"item_name": code_missing,
-				"item_group": fixtures.item_group(),
-				"stock_uom": fixtures.base_uom(),
-				"custom_default_uom_warehouse": custom_uom,
+				"item_code": item_code,
+				"item_name": item_code,
+				"item_group": self.item_group,
+				"stock_uom": self.stock_uom,
+				"custom_default_uom_warehouse": self.custom_uom,
 			}
 		)
-		with self.assertRaises(frappe.ValidationError):
-			item_missing.insert()
+		if factor is not None:
+			item.append("uoms", {"uom": self.custom_uom, "conversion_factor": factor})
+		item.insert(ignore_permissions=True)
+		return item
 
-	def test_resolve_item_custom_uom_reads_fresh_db_state(self):
-		item = make_valid_item(custom_uom=fixtures.custom_uom(), factor=12)
-		uom_row_name = item.uoms[0].name
+	def test_valid_item_configuration_saves(self):
+		item = self.make_item(factor=12)
+		self.assertTrue(frappe.db.exists("Item", item.name))
 
-		# Warm up cached doc
-		frappe.get_cached_doc("Item", item.name)
-
-		# Corrupt DB: zero factor
-		frappe.db.set_value(
-			"UOM Conversion Detail",
-			uom_row_name,
-			"conversion_factor",
-			0,
-			update_modified=False,
-		)
-		with self.assertRaises(frappe.ValidationError):
-			resolve_item_custom_uom(item.name)
-
-		# Corrupt DB: negative factor
-		frappe.db.set_value(
-			"UOM Conversion Detail",
-			uom_row_name,
-			"conversion_factor",
-			-1,
-			update_modified=False,
-		)
-		with self.assertRaises(frappe.ValidationError):
-			resolve_item_custom_uom(item.name)
-
-		# Corrupt DB: missing child row
-		frappe.db.delete("UOM Conversion Detail", uom_row_name)
-		with self.assertRaises(frappe.ValidationError):
-			resolve_item_custom_uom(item.name)
+	def test_invalid_item_configuration_is_rejected(self):
+		for factor in (None, 0, -1):
+			with self.subTest(factor=factor), self.assertRaises(InvalidCustomUOMError):
+				self.make_item(factor=factor)
