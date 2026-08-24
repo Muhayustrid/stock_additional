@@ -1,8 +1,8 @@
 # Operational UOM Project State
 
 **Last updated:** 2026-08-25
-**Status:** Design and implementation plan are complete. Implementation has not started.
-**Resume here:** Review the implementation plan, select an execution workflow, and start Task 1 after explicit authorization.
+**Status:** Design, implementation plan, and autonomous execution prompt are complete. Implementation has not started.
+**Resume here:** Execute the canonical prompt with Subagent-Driven Development and start Task 1.
 
 This file is the active checkpoint for `stock_additional`. Read `AGENTS.md`, then `CLAUDE.md`, then
 this file before work starts. Git, installed source, executable tests, and site data override this
@@ -64,6 +64,10 @@ Batch selection, Stock Reconciliation, and app-owned stock balance reports.
 - Added explicit safety rules for Stock Reconciliation scans, fixture ordering, fresh resolver
   reads, bounded report queries, permissions, backups, and rollback evidence.
 - The user authorized the implementation-plan commit on 2026-08-25.
+- The user selected Subagent-Driven Development and authorized autonomous execution on 2026-08-25.
+- The user authorized backup and migration of `stock-fresh.localhost` without another approval.
+- Added the canonical execution prompt at
+  `docs/superpowers/prompts/2026-08-25-operational-uom-execution.md`.
 
 ## Verification evidence
 
@@ -87,18 +91,18 @@ Plan verification on 2026-08-25:
 
 ## Open problems and decisions
 
-- Select Inline Execution or Subagent-Driven execution before implementation.
-- Subagent execution requires an explicit user choice. Do not dispatch subagents by default.
-- Task 1 adds schema and fixture metadata. Back up and migrate `stock-fresh.localhost` only after
-  separate explicit authorization.
-- Production or operator-site migrate, deploy, push, and business-data changes remain unauthorized.
+- Implementation has not started.
+- Use Subagent-Driven Development with strict RED-GREEN-REFACTOR TDD.
+- Backup and migration authorization applies only to `stock-fresh.localhost`.
+- Production or operator-site migrate, deploy, push, merge, and business-data changes remain
+  unauthorized.
 
 ## Next actions
 
-1. Review the committed implementation plan.
-2. Select Inline Execution or Subagent-Driven execution.
-3. Authorize Task 1 implementation.
-4. Authorize the dedicated test-site backup and migrate before Task 1 model verification.
+1. Read `docs/superpowers/prompts/2026-08-25-operational-uom-execution.md`.
+2. Initialize the plan-specific SDD workspace and ledger.
+3. Run the mandatory preflight conflict table.
+4. Start Task 1 with a fresh implementer.
 
 ## Checkpoint maintenance
 
