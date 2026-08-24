@@ -19,6 +19,14 @@ class TestERPNextSourceContracts(IntegrationTestCase):
 		start = text.index("\tupdate_table(data)")
 		end = text.index("\n\t// batch and serial selector", start)
 		update_table = text[start:end]
+		for call in (
+			"this.set_barcode(row, barcode)",
+			"this.set_item(row, item_code, barcode, batch_no, serial_no)",
+			"this.set_serial_no(row, serial_no)",
+			"this.set_batch_no(row, batch_no)",
+			"this.set_barcode_uom(row, uom)",
+		):
+			self.assertIn(call, update_table, f"SOURCE CONTRACT: update_table must call {call} on this")
 
 		self.assertLess(
 			update_table.index("this.set_barcode(row, barcode)"),

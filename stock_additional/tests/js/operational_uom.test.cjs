@@ -901,7 +901,7 @@ test("warehouse resolution errors do not set row values", async () => {
 	);
 });
 
-test("barcode intent is explicit before scanner set_item triggers item_code", async () => {
+test("scanner invocation binds barcode intent when set_barcode normalizes the value", async () => {
 	let resolverCalls = 0;
 	let row;
 	let context;
@@ -924,7 +924,7 @@ test("barcode intent is explicit before scanner set_item triggers item_code", as
 				warehouse: "Stores - C",
 			};
 			this.frm.doc.items = [row];
-			this.set_barcode(row, data.barcode);
+			this.set_barcode(row, `${data.barcode}-NORMALIZED`);
 			return this.set_item(row, data.item_code).then(() => this.set_barcode_uom(row, data.uom).then(() => row));
 		}
 
@@ -972,6 +972,7 @@ test("barcode intent is explicit before scanner set_item triggers item_code", as
 		}),
 	);
 	assert.equal(resolverCalls, 0);
+	assert.equal(row.barcode, "ITEM-BARCODE-NORMALIZED");
 	assert.equal(row.uom, "Box");
 	assert.equal(state.explicitRows.has(row.name), true);
 	assert.equal(state.pendingExplicitItemCodes.has("ITEM-1"), false);
@@ -1594,6 +1595,31 @@ test("barcode UOM is marked before the original row handler runs", async () => {
 	const batchRow = await scanner.update_table({ item_code: "ITEM-1", batch_no: "BATCH-1", uom: "Carton" });
 	assert.equal(batchRow.uom, "Operational Default");
 	assert.equal(state.automaticRows.has(batchRow.name), true);
+});
+
+test("set_barcode_uom without an invocation receiver cannot claim explicit intent", async () => {
+	let explicitSeenByOriginal;
+	const scannerClass = class BarcodeScanner {
+		constructor({ frm }) {
+			this.frm = frm;
+		}
+
+		set_barcode_uom(row, uom) {
+			explicitSeenByOriginal = context.stock_additional.operational_uom.explicitRows.has(row.name);
+			row.uom = uom;
+		}
+	};
+	const context = loadOperationalUOM({ scannerClass });
+	const row = { name: "ROW-VALUE-ONLY", barcode: "VALUE-ONLY-BARCODE" };
+	const state = context.stock_additional.operational_uom;
+	state.install_scanner_adapter({ doc: { doctype: "Sales Invoice" } });
+	const scanner = new context.erpnext.utils.BarcodeScanner({ frm: {} });
+
+	await scanner.set_barcode_uom(row, "Box");
+
+	assert.equal(explicitSeenByOriginal, false);
+	assert.equal(state.explicitRows.has(row.name), false);
+	assert.equal(state.applyingRows.has(row.name), false);
 });
 
 test("overlapping scans keep barcode and batch markers on their own rows", async () => {

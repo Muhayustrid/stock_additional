@@ -2,25 +2,12 @@ frappe.provide("stock_additional.operational_uom");
 
 (() => {
 	const state = globalThis.stock_additional.operational_uom;
-	const pendingScans = new WeakMap();
 	const invocationScans = new WeakMap();
 	const rowScans = new WeakMap();
 	const scannerAdapterMarker = Symbol.for("stock_additional.operational_uom.scanner_adapter");
 
 	function isWeakKey(value) {
 		return value !== null && (typeof value === "object" || typeof value === "function");
-	}
-
-	function rememberRowScan(row, data) {
-		if (!isWeakKey(row) || !data) return;
-
-		const scan = rowScans.get(row) || {};
-		if (data.item_code) scan.item_code = data.item_code;
-		if (data.barcode) scan.barcode = data.barcode;
-		if (data.batch_no) scan.batch_no = data.batch_no;
-		if (data.conversion_factor !== undefined) scan.conversion_factor = data.conversion_factor;
-		if (data.pendingExplicitToken) scan.pendingExplicitToken = data.pendingExplicitToken;
-		rowScans.set(row, scan);
 	}
 
 	function hasPositiveConversionFactor(value) {
@@ -36,34 +23,8 @@ frappe.provide("stock_additional.operational_uom");
 		);
 	}
 
-	function matchingPendingScan(scanner, row) {
-		const scans = pendingScans.get(scanner);
-		if (!scans || !isWeakKey(row)) return;
-
-		for (const scan of scans) {
-			const data = scan.data;
-			if (
-				(data.barcode && row.barcode === data.barcode) ||
-				(data.batch_no && row.batch_no === data.batch_no)
-			) {
-				return data;
-			}
-		}
-	}
-
-	function rowScan(row) {
-		if (!isWeakKey(row)) return;
-		if (row.barcode) return { barcode: row.barcode };
-		if (row.batch_no) return { batch_no: row.batch_no };
-	}
-
-	function removePendingScan(scanner, scan) {
-		const scans = pendingScans.get(scanner);
-		if (!scans) return;
-
+	function releaseScan(scan) {
 		if (scan.token) state.releasePendingExplicitItemCode?.(scan.token);
-		scans.delete(scan);
-		if (!scans.size) pendingScans.delete(scanner);
 	}
 
 	function childRow(frm, scanner) {
@@ -158,10 +119,9 @@ frappe.provide("stock_additional.operational_uom");
 				};
 				const receiver = new Proxy(this, {});
 				invocationScans.set(receiver, scan);
-				pendingScans.set(receiver, new Set([scan]));
 				const cleanup = () => {
 					invocationScans.delete(receiver);
-					removePendingScan(receiver, scan);
+					releaseScan(scan);
 				};
 
 				let result;
@@ -183,21 +143,9 @@ frappe.provide("stock_additional.operational_uom");
 		const originalSetBarcode = prototype.set_barcode;
 		if (originalSetBarcode) {
 			prototype.set_barcode = function (row, barcode) {
-				const invocation = invocationScans.get(this);
-				const pending = invocation?.data?.barcode === barcode ? invocation : undefined;
-				const data = pending?.data;
-				if (isWeakKey(row)) {
-					rowScans.delete(row);
-					if (pending) pending.row = row;
-				}
+				const pending = invocationScans.get(this);
+				if (isWeakKey(row)) rowScans.delete(row);
 				if (pending?.token) state.bindPendingExplicitItemCode?.(row, pending.token);
-				if (barcode) {
-					rememberRowScan(row, {
-						...(data || {}),
-						barcode,
-						pendingExplicitToken: pending?.token,
-					});
-				}
 				return originalSetBarcode.apply(this, arguments);
 			};
 		}
@@ -205,16 +153,16 @@ frappe.provide("stock_additional.operational_uom");
 		const originalSetBatchNo = prototype.set_batch_no;
 		if (originalSetBatchNo) {
 			prototype.set_batch_no = function (row, batchNo) {
-				if (batchNo) rememberRowScan(row, { batch_no: batchNo });
+				if (batchNo && isWeakKey(row)) rowScans.set(row, { batch_no: batchNo });
 				return originalSetBatchNo.apply(this, arguments);
 			};
 		}
 
 		if (originalSetBarcodeUOM) {
 			prototype.set_barcode_uom = function (row, uom) {
-				const data = rowScans.get(row) || matchingPendingScan(this, row) || rowScan(row);
-				if (data) rememberRowScan(row, data);
-				if (uom && data?.barcode) {
+				const invocation = invocationScans.get(this);
+				const data = invocation?.data || rowScans.get(row);
+				if (uom && invocation?.token) {
 					state.markExplicit(row);
 				} else if (uom && data?.batch_no) {
 					state.markAutomatic(row);
