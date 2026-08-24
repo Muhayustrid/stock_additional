@@ -4,8 +4,10 @@ frappe.provide("stock_additional.operational_uom");
 	const state = globalThis.stock_additional.operational_uom;
 	const pageAdapterMarker = Symbol.for("stock_additional.operational_uom.pos_page_adapter");
 	const controllerAdapterMarker = Symbol.for("stock_additional.operational_uom.pos_controller_adapter");
+	const triggerAdapterMarker = Symbol.for("stock_additional.operational_uom.pos_trigger_adapter");
 	const selectorAdapterMarker = Symbol.for("stock_additional.operational_uom.pos_selector_adapter");
 	const selectorInstanceMarker = Symbol.for("stock_additional.operational_uom.pos_selector_instance_adapter");
+	const controllerTokens = new WeakMap();
 
 	function isExplicitPOSBarcode(item) {
 		const factor = Number(item?.conversion_factor);
@@ -70,6 +72,16 @@ frappe.provide("stock_additional.operational_uom");
 		const prototype = globalThis.erpnext?.PointOfSale?.Controller?.prototype;
 		if (!prototype || prototype[controllerAdapterMarker]) return;
 
+		const originalTriggerNewItemEvents = prototype.trigger_new_item_events;
+		if (typeof originalTriggerNewItemEvents === "function" && !prototype[triggerAdapterMarker]) {
+			prototype.trigger_new_item_events = function (itemRow, ...args) {
+				const token = controllerTokens.get(this);
+				if (token) state.bindPendingExplicitItemCode?.(itemRow, token);
+				return originalTriggerNewItemEvents.apply(this, [itemRow, ...args]);
+			};
+			Object.defineProperty(prototype, triggerAdapterMarker, { value: true });
+		}
+
 		const method =
 			typeof prototype.on_cart_update === "function"
 				? "on_cart_update"
@@ -85,15 +97,21 @@ frappe.provide("stock_additional.operational_uom");
 			const itemCode = item?.item_code;
 			const token =
 				itemCode && isExplicitPOSBarcode(item)
-					? state.reservePendingExplicitItemCode?.(itemCode)
-					: undefined;
+				? state.reservePendingExplicitItemCode?.(itemCode)
+				: undefined;
+			const receiver =
+				token && typeof originalTriggerNewItemEvents === "function"
+					? new Proxy(this, {})
+					: this;
+			if (token && receiver !== this) controllerTokens.set(receiver, token);
 			const cleanup = () => {
+				if (receiver !== this) controllerTokens.delete(receiver);
 				if (token) state.releasePendingExplicitItemCode?.(token);
 			};
 
 			let result;
 			try {
-				result = originalAddItem.apply(this, args);
+				result = originalAddItem.apply(receiver, args);
 			} catch (error) {
 				cleanup();
 				throw error;

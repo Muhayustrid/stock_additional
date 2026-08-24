@@ -203,6 +203,7 @@ frappe.provide("stock_additional.operational_uom");
 					rowScans.delete(row);
 					if (pending) pending.row = row;
 				}
+				if (pending?.token) state.bindPendingExplicitItemCode?.(row, pending.token);
 				if (barcode) {
 					rememberRowScan(row, {
 						...(data || {}),

@@ -345,7 +345,8 @@ test("item_code wrapper preserves barcode and pending explicit UOM choices", asy
 	context.frappe.model = { set_value: () => { throw new Error("explicit UOM must not set"); } };
 	const state = context.stock_additional.operational_uom;
 	state.markExplicit(rows[0]);
-	state.reservePendingExplicitItemCode("ITEM-2");
+	const pendingToken = state.reservePendingExplicitItemCode("ITEM-2");
+	state.bindPendingExplicitItemCode(rows[1], pendingToken);
 	state.install_transaction_adapter(frm);
 
 	await frm.cscript.item_code(frm.doc, "Sales Invoice Item", "ROW-BARCODE");
@@ -433,8 +434,12 @@ test("POS pending tokens survive overlapping additions and are consumed by each 
 			};
 			rows.push(row);
 			this.frm.doc.items.push(row);
-			this.frm.script_manager.trigger("item_code", row.doctype, row.name);
+			this.trigger_new_item_events(row);
 			return new Promise((resolve) => deferred.push(resolve));
+		}
+
+		trigger_new_item_events(row) {
+			return this.frm.script_manager.trigger("item_code", row.doctype, row.name);
 		}
 	}
 	frm = {
@@ -473,6 +478,89 @@ test("POS pending tokens survive overlapping additions and are consumed by each 
 	deferred[1]();
 	await second;
 	assert.equal(state.pendingExplicitItemCodes.has("ITEM-SAME"), false);
+});
+
+test("POS row ownership keeps a same-item non-barcode addition non-explicit", async () => {
+	const rows = [];
+	const itemCodeResolvers = [];
+	let context;
+	let frm;
+	class Controller {
+		constructor(wrapper) {
+			this.frm = wrapper.frm;
+		}
+
+		async on_cart_update(args) {
+			const row = {
+				name: `ROW-POS-OWNERSHIP-${rows.length + 1}`,
+				doctype: "POS Invoice Item",
+				__islocal: true,
+				item_code: args.item.item_code,
+				uom: args.item.uom,
+				warehouse: "Stores - C",
+				qty: 1,
+				stock_qty: 1,
+				conversion_factor: 1,
+			};
+			rows.push(row);
+			this.frm.doc.items.push(row);
+			await this.trigger_new_item_events(row);
+			return row;
+		}
+
+		trigger_new_item_events(row) {
+			return this.frm.script_manager.trigger("item_code", row.doctype, row.name);
+		}
+	}
+	frm = {
+		doc: { doctype: "POS Invoice", items: [], set_warehouse: "Stores - C" },
+		cscript: {
+			item_code: () => new Promise((resolve) => itemCodeResolvers.push(resolve)),
+			uom: () => undefined,
+		},
+	};
+	frm.script_manager = {
+		trigger: (_field, _doctype, name) => frm.cscript.item_code(frm.doc, "POS Invoice Item", name),
+	};
+	context = loadOperationalUOM({
+		pointOfSale: true,
+		posController: Controller,
+		pointOfSalePage() {},
+	});
+	context.frappe.pages["point-of-sale"].on_page_load({});
+	context.frappe.get_doc = (_doctype, name) => frm.doc.items.find((row) => row.name === name);
+	context.frappe.after_server_call = async () => {};
+	let resolverCalls = 0;
+	context.frappe.xcall = async () => {
+		resolverCalls += 1;
+		return resolved({ uom: "Pack", conversion_factor: 12 });
+	};
+	context.frappe.model = {
+		set_value: async (_doctype, name, values) => {
+			const row = frm.doc.items.find((candidate) => candidate.name === name);
+			Object.assign(row, values);
+			if (values.uom) await frm.cscript.uom(frm.doc, row.doctype, row.name);
+		},
+	};
+	const state = context.stock_additional.operational_uom;
+	const controller = new context.erpnext.PointOfSale.Controller({ frm });
+	const barcodeAdd = controller.on_cart_update({
+		item: { item_code: "ITEM-POS-OWNERSHIP", barcode: "B-POS-OWNERSHIP", conversion_factor: 12, uom: "Box" },
+	});
+	const normalAdd = controller.on_cart_update({
+		item: { item_code: "ITEM-POS-OWNERSHIP", uom: "Box" },
+	});
+	assert.equal(itemCodeResolvers.length, 2);
+
+	itemCodeResolvers[1]();
+	await normalAdd;
+	itemCodeResolvers[0]();
+	await barcodeAdd;
+
+	assert.equal(resolverCalls, 1);
+	assert.equal(state.explicitRows.has(rows[0].name), true);
+	assert.equal(state.explicitRows.has(rows[1].name), false);
+	assert.equal(state.automaticRows.has(rows[1].name), true);
 });
 
 test("POS producer cleanup releases only its own unconsumed token", async () => {
@@ -529,7 +617,11 @@ test("POS controller installs the transaction adapter on its internal form befor
 
 		on_cart_update(args) {
 			events.push("core-on-cart-update");
-			return this.frm.script_manager.trigger("item_code", args.item.doctype, row.name);
+			return this.trigger_new_item_events(row);
+		}
+
+		trigger_new_item_events(itemRow) {
+			return this.frm.script_manager.trigger("item_code", itemRow.doctype, itemRow.name);
 		}
 	}
 	context = loadOperationalUOM({
@@ -952,8 +1044,8 @@ test("concurrent identical barcode scans consume one explicit token per row", as
 	const state = context.stock_additional.operational_uom;
 	let consumedTokens = 0;
 	const consumePendingExplicitItemCode = state.consumePendingExplicitItemCode;
-	state.consumePendingExplicitItemCode = (itemCode) => {
-		const token = consumePendingExplicitItemCode(itemCode);
+	state.consumePendingExplicitItemCode = (row) => {
+		const token = consumePendingExplicitItemCode(row);
 		if (token) consumedTokens += 1;
 		return token;
 	};
@@ -976,6 +1068,96 @@ test("concurrent identical barcode scans consume one explicit token per row", as
 	assert.equal(state.explicitRows.has(rows[1].name), true);
 	assert.equal(consumedTokens, 2);
 	assert.equal(state.pendingExplicitItemCodes.has(data.item_code), false);
+});
+
+test("scanner row ownership keeps a same-item non-barcode scan automatic", async () => {
+	let context;
+	let rowNumber = 0;
+	const rows = [];
+	const pendingUpdates = [];
+	const itemCodeResolvers = [];
+	const scannerClass = class BarcodeScanner {
+		constructor({ frm }) {
+			this.frm = frm;
+			this.items_table_name = "items";
+		}
+
+		update_table(data) {
+			const row = {
+				name: `ROW-SCANNER-OWNERSHIP-${++rowNumber}`,
+				doctype: "Sales Invoice Item",
+				__islocal: true,
+				item_code: data.item_code,
+				barcode: null,
+				uom: null,
+				warehouse: "Stores - C",
+				qty: 1,
+				stock_qty: 1,
+				conversion_factor: 1,
+			};
+			rows.push(row);
+			this.frm.doc.items.push(row);
+			if (data.barcode) this.set_barcode(row, data.barcode);
+			return new Promise((resolve) => pendingUpdates.push({ row, resolve }));
+		}
+
+		set_barcode(row, barcode) {
+			row.barcode = barcode;
+		}
+	};
+	const frm = {
+		doc: { doctype: "Sales Invoice", items: [], set_warehouse: "Stores - C" },
+		cscript: {
+			item_code: () => new Promise((resolve) => itemCodeResolvers.push(resolve)),
+			uom: () => undefined,
+		},
+	};
+	context = loadOperationalUOM({ scannerClass });
+	context.frappe.get_doc = (_doctype, name) => frm.doc.items.find((row) => row.name === name);
+	context.frappe.after_server_call = async () => {};
+	let resolverCalls = 0;
+	context.frappe.xcall = async () => {
+		resolverCalls += 1;
+		return resolved({ uom: "Pack", conversion_factor: 12 });
+	};
+	context.frappe.model = {
+		set_value: async (_doctype, name, values) => {
+			const row = frm.doc.items.find((candidate) => candidate.name === name);
+			Object.assign(row, values);
+			if (values.uom) await frm.cscript.uom(frm.doc, row.doctype, row.name);
+		},
+	};
+	const state = context.stock_additional.operational_uom;
+	state.install_transaction_adapter(frm);
+	state.install_scanner_adapter(frm);
+	const scanner = new context.erpnext.utils.BarcodeScanner({ frm });
+	const barcodeScan = scanner.update_table({
+		item_code: "ITEM-SCANNER-OWNERSHIP",
+		barcode: "B-SCANNER-OWNERSHIP",
+		uom: "Box",
+		conversion_factor: 12,
+	});
+	const normalScan = scanner.update_table({ item_code: "ITEM-SCANNER-OWNERSHIP" });
+	assert.equal(rows.length, 2);
+
+	const normalItemCode = frm.cscript.item_code(frm.doc, rows[1].doctype, rows[1].name);
+	const barcodeItemCode = frm.cscript.item_code(frm.doc, rows[0].doctype, rows[0].name);
+	assert.equal(itemCodeResolvers.length, 2);
+
+	itemCodeResolvers[0]();
+	await normalItemCode;
+	itemCodeResolvers[1]();
+	await barcodeItemCode;
+
+	assert.equal(resolverCalls, 1);
+	assert.equal(state.explicitRows.has(rows[0].name), true);
+	assert.equal(state.explicitRows.has(rows[1].name), false);
+	assert.equal(state.automaticRows.has(rows[1].name), true);
+
+	pendingUpdates[0].resolve(rows[0]);
+	pendingUpdates[1].resolve(rows[1]);
+	await Promise.all([barcodeScan, normalScan]);
+	assert.equal(state.pendingExplicitItemCodes.has("ITEM-SCANNER-OWNERSHIP"), false);
 });
 
 test("stale warehouse responses cannot overwrite the latest row request", async () => {

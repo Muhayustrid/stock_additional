@@ -265,7 +265,7 @@ frappe.provide("stock_additional.operational_uom");
 
 					if (field === "item_code") {
 						if (!shouldApply(row)) return result;
-						if (state.consumePendingExplicitItemCode?.(row.item_code)) {
+						if (state.consumePendingExplicitItemCode?.(row)) {
 							state.markExplicit(row);
 							return result;
 						}
