@@ -1,8 +1,8 @@
 # Operational UOM Project State
 
 **Last updated:** 2026-08-25
-**Status:** Design, implementation plan, and autonomous execution prompt are complete. Implementation has not started.
-**Resume here:** Execute the canonical prompt with Subagent-Driven Development and start Task 1.
+**Status:** Task 1 of 12 is complete and independently reviewed. The dedicated test site has the new child DocType and Item table field.
+**Resume here:** Continue the canonical SDD loop with Task 2 from base commit `d8ddc4a`.
 
 This file is the active checkpoint for `stock_additional`. Read `AGENTS.md`, then `CLAUDE.md`, then
 this file before work starts. Git, installed source, executable tests, and site data override this
@@ -50,24 +50,16 @@ Batch selection, Stock Reconciliation, and app-owned stock balance reports.
 
 ## Current progress
 
-- Traced installed ERPNext scanner, transaction controller, Point of Sale, Batch, selector, Stock
-  Reconciliation, Stock Balance, and Available Batch Report paths.
-- Confirmed Frappe runs new-style handlers before the parent controller and waits for server calls.
-- Selected per-form controller wrappers through `doctype_js` instead of core edits or independent
-  Client Scripts.
-- Confirmed worktree Python loads with `PYTHONPATH` inside the devcontainer.
-- Confirmed `doctype_js` and `page_js` load from the imported worktree package. Shared asset symlinks
-  do not need changes.
-- Wrote and self-reviewed `docs/superpowers/plans/2026-08-24-operational-uom.md`.
-- Split implementation into 12 test-first tasks with exact files, interfaces, commands, expected
-  RED and GREEN results, and commit boundaries.
-- Added explicit safety rules for Stock Reconciliation scans, fixture ordering, fresh resolver
-  reads, bounded report queries, permissions, backups, and rollback evidence.
-- The user authorized the implementation-plan commit on 2026-08-25.
-- The user selected Subagent-Driven Development and authorized autonomous execution on 2026-08-25.
-- The user authorized backup and migration of `stock-fresh.localhost` without another approval.
-- Added the canonical execution prompt at
-  `docs/superpowers/prompts/2026-08-25-operational-uom-execution.md`.
+- Task 1 complete: `e7ce724` adds `Item Warehouse UOM`, the exact
+  `Item-custom_warehouse_uoms` fixture, and the second exact fixture hook.
+- Fix round 1 complete: `d8ddc4a` strengthens the exact model, fixture, and controller import
+  contracts. Independent scoped re-review passed both findings with no new breakage.
+- Installed Frappe required two minimal additions omitted by the plan snippet: the conventional
+  child controller module and `"doctype": "Custom Field"` on the new fixture record.
+- The plan-specific SDD ledger records the complete task/interface conflict table and all autonomous
+  rulings at `.superpowers/sdd/2026-08-24-operational-uom/progress.md`.
+- Tasks 2–12 remain and must continue serially with a fresh implementer and independent review per
+  task.
 
 ## Verification evidence
 
@@ -81,28 +73,41 @@ Baseline on `stock-fresh.localhost` at base commit `6260e18`:
 The baseline ran inside `frappe_docker_devcontainer-frappe-1` from
 `/workspace/development/frappe-bench`.
 
-Plan verification on 2026-08-25:
+Task 1 verification on `stock-fresh.localhost`:
 
-- Checked all 20 design sections against implementation tasks.
-- Checked the plan for prohibited placeholders.
-- Checked interface, function, field, report, and file-name consistency.
-- Ran staged `git diff --check` with no whitespace errors.
-- No implementation or mutating test ran during the documentation-only planning step.
+- RED: `stock_additional.tests.test_hooks` ran 5 tests with two expected failures for the missing
+  child model and fixture.
+- GREEN: `stock_additional.tests.test_hooks` passed 7 tests; shell contracts passed 1 integration
+  and 7 unspecified-category tests.
+- Controlled mutation checks proved the exact model, fixture, and controller import assertions fail
+  on three representative regressions.
+- Ruff check and format check passed for the changed Python files.
+- Backup with files completed before migration at prefix
+  `/workspace/development/frappe-bench/sites/stock-fresh.localhost/private/backups/20260824_232351-stock-fresh_localhost`.
+- Migration completed after adding the two installed-framework requirements. Read-only metadata
+  verification returned `fieldtype=Table`, `options=Item Warehouse UOM`, `istable=1`, and module
+  `Stock Additional`.
 
 ## Open problems and decisions
 
-- Implementation has not started.
-- Use Subagent-Driven Development with strict RED-GREEN-REFACTOR TDD.
-- Backup and migration authorization applies only to `stock-fresh.localhost`.
-- Production or operator-site migrate, deploy, push, merge, and business-data changes remain
-  unauthorized.
+- The legacy hook text in `AGENTS.md` still describes one fixture; the approved Operational UOM
+  spec and execution prompt require exactly two. The SDD ledger records this disagreement and the
+  ruling used for this branch.
+- Task 12 must keep `staged_upgrade` cold-schema safe: it may check the new on-disk fixture contract,
+  but only `final` may require/query the newly synced field and child table.
+- Task 4 must normalize absent/non-object scanner context and mark explicit Item Barcode UOM before
+  standard row handlers can apply defaults. Tasks 3/5 and 10/11 carry additional parity and installed
+  core-contract rulings in the ledger.
+- Backup and migration authorization applies only to `stock-fresh.localhost`. Production/operator
+  migrate, deploy, push, merge, publish, and business-data changes remain unauthorized.
 
 ## Next actions
 
-1. Read `docs/superpowers/prompts/2026-08-25-operational-uom-execution.md`.
-2. Initialize the plan-specific SDD workspace and ledger.
-3. Run the mandatory preflight conflict table.
-4. Start Task 1 with a fresh implementer.
+1. Generate the Task 2 brief from base `d8ddc4a` and dispatch a fresh implementer.
+2. Implement the scalar resolver and Item validation through strict RED-GREEN-REFACTOR.
+3. Add the four-query bulk resolver, fresh-state tests, and scalar/bulk equality tests.
+4. Run the Task 2 focused modules, commit, package the full task range, and dispatch an independent
+   spec-and-quality reviewer.
 
 ## Checkpoint maintenance
 
