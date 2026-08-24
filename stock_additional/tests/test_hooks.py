@@ -8,6 +8,26 @@ from frappe.tests import IntegrationTestCase
 
 SCANNER_METHOD = "erpnext.stock.utils.scan_barcode"
 STOCK_SCANNER = "stock_additional.overrides.barcode_scanner.custom_scan_barcode"
+TRANSACTION_DOCTYPES = [
+	"Quotation",
+	"Sales Order",
+	"Delivery Note",
+	"Sales Invoice",
+	"POS Invoice",
+	"Supplier Quotation",
+	"Purchase Order",
+	"Purchase Receipt",
+	"Purchase Invoice",
+	"Material Request",
+	"Stock Entry",
+	"Pick List",
+	"Subcontracting Order",
+	"Subcontracting Receipt",
+]
+TRANSACTION_ASSETS = [
+	"public/js/operational_uom/core.js",
+	"public/js/operational_uom/scanner.js",
+]
 
 
 class TestStockHooks(IntegrationTestCase):
@@ -151,3 +171,20 @@ class TestStockHooks(IntegrationTestCase):
 		)
 		self.assertEqual(providers, [STOCK_SCANNER])
 		self.assertEqual(frappe.override_whitelisted_method(SCANNER_METHOD), STOCK_SCANNER)
+
+	def test_transaction_assets_have_exact_doctype_shape(self):
+		hooks = importlib.import_module("stock_additional.hooks")
+		self.assertEqual(hooks.TRANSACTION_DOCTYPES, TRANSACTION_DOCTYPES)
+		self.assertEqual(hooks.TRANSACTION_ASSETS, TRANSACTION_ASSETS)
+		self.assertEqual(
+			hooks.doctype_js,
+			{doctype: TRANSACTION_ASSETS for doctype in TRANSACTION_DOCTYPES},
+		)
+		self.assertEqual(set(hooks.doctype_js), set(TRANSACTION_DOCTYPES))
+		for asset in TRANSACTION_ASSETS:
+			self.assertTrue((Path(__file__).parents[1] / asset).is_file(), asset)
+
+	def test_transaction_assets_do_not_register_later_adapters(self):
+		hooks = importlib.import_module("stock_additional.hooks")
+		self.assertNotIn("Batch", hooks.doctype_js)
+		self.assertNotIn("Stock Reconciliation", hooks.doctype_js)

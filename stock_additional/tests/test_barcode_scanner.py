@@ -12,8 +12,20 @@ from stock_additional.tests import fixtures
 STUB_CUSTOM_UOM = "Carton"
 
 
+def resolved_uom(uom=STUB_CUSTOM_UOM, stock_uom="Pcs", conversion_factor=1000.0):
+	return type(
+		"Resolved",
+		(),
+		{
+			"uom": uom,
+			"stock_uom": stock_uom,
+			"conversion_factor": conversion_factor,
+		},
+	)()
+
+
 class TestCustomScanBarcode(unittest.TestCase):
-	@patch("stock_additional.overrides.barcode_scanner.resolve_item_custom_uom")
+	@patch("stock_additional.overrides.barcode_scanner.resolve_operational_uom")
 	@patch("stock_additional.overrides.barcode_scanner.original_scan_barcode")
 	def test_delegates_to_core_first(self, core_scan, resolve):
 		parent = Mock()
@@ -21,7 +33,7 @@ class TestCustomScanBarcode(unittest.TestCase):
 		parent.attach_mock(resolve, "resolve")
 
 		core_scan.return_value = {"item_code": "ITEM-1", "batch_no": "BATCH-1"}
-		resolve.return_value = None
+		resolve.return_value = resolved_uom()
 
 		result = custom_scan_barcode("BATCH-1", {"company": "Company"})
 
@@ -29,23 +41,27 @@ class TestCustomScanBarcode(unittest.TestCase):
 			parent.mock_calls,
 			[
 				call.core_scan("BATCH-1", {"company": "Company"}),
-				call.resolve("ITEM-1"),
+				call.resolve("ITEM-1", None),
 			],
 		)
-		self.assertEqual(result, core_scan.return_value)
+		self.assertEqual(result["uom"], STUB_CUSTOM_UOM)
 
-	@patch("stock_additional.overrides.barcode_scanner.resolve_item_custom_uom")
+	@patch("stock_additional.overrides.barcode_scanner.resolve_operational_uom")
 	@patch("stock_additional.overrides.barcode_scanner.original_scan_barcode")
-	def test_non_batch_result_is_untouched(self, core_scan, resolve):
+	def test_item_barcode_without_uom_uses_operational_uom(self, core_scan, resolve):
 		core_result = {"item_code": "ITEM-1", "barcode": "CODE", "uom": None}
 		core_scan.return_value = core_result
+		resolve.return_value = resolved_uom()
 
 		result = custom_scan_barcode("CODE")
 
-		resolve.assert_not_called()
-		self.assertIs(result, core_result)
+		resolve.assert_called_once_with("ITEM-1", None)
+		self.assertEqual(result["uom"], STUB_CUSTOM_UOM)
+		self.assertEqual(result["conversion_factor"], 1000.0)
+		self.assertIsNot(result, core_result)
+		self.assertIsNone(core_result["uom"])
 
-	@patch("stock_additional.overrides.barcode_scanner.resolve_item_custom_uom")
+	@patch("stock_additional.overrides.barcode_scanner.resolve_operational_uom")
 	@patch("stock_additional.overrides.barcode_scanner.original_scan_barcode")
 	def test_batch_result_missing_item_code_bypasses_resolver(self, core_scan, resolve):
 		core_result = {"batch_no": "BATCH-1", "warehouse": "Stores - C"}
@@ -57,26 +73,28 @@ class TestCustomScanBarcode(unittest.TestCase):
 		self.assertIs(result, core_result)
 		self.assertEqual(core_result, {"batch_no": "BATCH-1", "warehouse": "Stores - C"})
 
-	@patch("stock_additional.overrides.barcode_scanner.resolve_item_custom_uom")
+	@patch("stock_additional.overrides.barcode_scanner.resolve_operational_uom")
 	@patch("stock_additional.overrides.barcode_scanner.original_scan_barcode")
 	def test_valid_batch_enriches_a_copy(self, core_scan, resolve):
 		core_result = {
 			"item_code": "ITEM-1",
 			"batch_no": "BATCH-1",
-			"warehouse": "Stores - C",
+			"default_warehouse": "Stores - C",
 			"extra_meta": "preserved",
 		}
 		core_scan.return_value = core_result
-		resolve.return_value = type("Resolved", (), {"uom": STUB_CUSTOM_UOM, "conversion_factor": 1000.0})()
+		resolve.return_value = resolved_uom()
 
-		result = custom_scan_barcode("BATCH-1")
+		result = custom_scan_barcode("BATCH-1", {"operational_warehouse": "Stores - C"})
+
+		resolve.assert_called_once_with("ITEM-1", "Stores - C")
 
 		self.assertEqual(
 			result,
 			{
 				"item_code": "ITEM-1",
 				"batch_no": "BATCH-1",
-				"warehouse": "Stores - C",
+				"default_warehouse": "Stores - C",
 				"extra_meta": "preserved",
 				"uom": STUB_CUSTOM_UOM,
 				"conversion_factor": 1000.0,
@@ -86,7 +104,7 @@ class TestCustomScanBarcode(unittest.TestCase):
 		self.assertNotIn("conversion_factor", core_result)
 		self.assertIsNot(result, core_result)
 
-	@patch("stock_additional.overrides.barcode_scanner.resolve_item_custom_uom")
+	@patch("stock_additional.overrides.barcode_scanner.resolve_operational_uom")
 	@patch("stock_additional.overrides.barcode_scanner.original_scan_barcode")
 	def test_rejection_does_not_mutate_core_result(self, core_scan, resolve):
 		core_result = {"item_code": "ITEM-1", "batch_no": "BATCH-1"}
@@ -99,10 +117,121 @@ class TestCustomScanBarcode(unittest.TestCase):
 
 		self.assertEqual(core_result, snapshot)
 
+	@patch("stock_additional.overrides.barcode_scanner.resolve_operational_uom")
+	@patch("stock_additional.overrides.barcode_scanner.original_scan_barcode")
+	def test_non_mapping_core_results_pass_through(self, core_scan, resolve):
+		for core_result in (None, [], "not a mapping", 42):
+			with self.subTest(core_result=core_result):
+				core_scan.return_value = core_result
+				self.assertIs(custom_scan_barcode("SCAN"), core_result)
+
+		resolve.assert_not_called()
+
+	@patch("stock_additional.overrides.barcode_scanner.resolve_operational_uom")
+	@patch("stock_additional.overrides.barcode_scanner.original_scan_barcode")
+	def test_none_and_json_non_object_contexts_do_not_crash(self, core_scan, resolve):
+		core_scan.return_value = {"item_code": "ITEM-1", "batch_no": "BATCH-1"}
+		resolve.return_value = resolved_uom()
+
+		for ctx in (None, "[]", '"text"', "42", "null"):
+			with self.subTest(ctx=ctx):
+				result = custom_scan_barcode("BATCH-1", ctx)
+				self.assertEqual(result["uom"], STUB_CUSTOM_UOM)
+
+		self.assertEqual(resolve.call_count, 5)
+		self.assertEqual([entry.args for entry in resolve.call_args_list], [("ITEM-1", None)] * 5)
+
+	@patch("stock_additional.overrides.barcode_scanner.resolve_operational_uom")
+	@patch("stock_additional.overrides.barcode_scanner.original_scan_barcode")
+	def test_json_context_preserves_operational_warehouse(self, core_scan, resolve):
+		core_scan.return_value = {"item_code": "ITEM-1", "batch_no": "BATCH-1"}
+		resolve.return_value = resolved_uom()
+
+		result = custom_scan_barcode(
+			"BATCH-1",
+			'{"operational_warehouse": "Stores - C", "company": "Company"}',
+		)
+
+		self.assertEqual(result["uom"], STUB_CUSTOM_UOM)
+		resolve.assert_called_once_with("ITEM-1", "Stores - C")
+
+	@patch("stock_additional.overrides.barcode_scanner.resolve_operational_uom")
+	@patch("stock_additional.overrides.barcode_scanner.original_scan_barcode")
+	def test_operational_warehouse_precedes_core_default_warehouse(self, core_scan, resolve):
+		core_scan.return_value = {
+			"item_code": "ITEM-1",
+			"batch_no": "BATCH-1",
+			"default_warehouse": "Parent - C",
+		}
+		resolve.return_value = resolved_uom()
+
+		custom_scan_barcode("BATCH-1", {"operational_warehouse": "Row - C"})
+
+		resolve.assert_called_once_with("ITEM-1", "Row - C")
+
+	@patch("stock_additional.overrides.barcode_scanner.resolve_operational_uom")
+	@patch("stock_additional.overrides.barcode_scanner.original_scan_barcode")
+	def test_serialized_result_is_untouched(self, core_scan, resolve):
+		core_result = {
+			"item_code": "ITEM-1",
+			"serial_no": "SERIAL-1",
+			"has_serial_no": 1,
+		}
+		core_scan.return_value = core_result
+
+		self.assertIs(custom_scan_barcode("SERIAL-1", {"operational_warehouse": "Stores - C"}), core_result)
+		resolve.assert_not_called()
+
+	@patch("stock_additional.overrides.barcode_scanner.resolve_operational_uom")
+	@patch("stock_additional.overrides.barcode_scanner.original_scan_barcode")
+	def test_item_barcode_uom_is_untouched(self, core_scan, resolve):
+		core_result = {
+			"item_code": "ITEM-1",
+			"barcode": "ITEM-BARCODE",
+			"uom": "Box",
+			"conversion_factor": 24,
+		}
+		core_scan.return_value = core_result
+
+		self.assertIs(
+			custom_scan_barcode("ITEM-BARCODE", {"operational_warehouse": "Stores - C"}),
+			core_result,
+		)
+		resolve.assert_not_called()
+
+	@patch("stock_additional.overrides.barcode_scanner.resolve_operational_uom")
+	@patch("stock_additional.overrides.barcode_scanner.original_scan_barcode")
+	def test_stock_uom_resolution_is_untouched(self, core_scan, resolve):
+		core_result = {"item_code": "ITEM-1", "batch_no": "BATCH-1"}
+		core_scan.return_value = core_result
+		resolve.return_value = resolved_uom(uom="Pcs", stock_uom="Pcs", conversion_factor=1.0)
+
+		self.assertIs(custom_scan_barcode("BATCH-1", {"operational_warehouse": "Stores - C"}), core_result)
+		resolve.assert_called_once_with("ITEM-1", "Stores - C")
+
+	@patch("stock_additional.overrides.barcode_scanner.resolve_operational_uom")
+	@patch("stock_additional.overrides.barcode_scanner.original_scan_barcode")
+	def test_stock_reconciliation_result_is_untouched(self, core_scan, resolve):
+		core_result = {"item_code": "ITEM-1", "batch_no": "BATCH-1"}
+		core_scan.return_value = core_result
+
+		self.assertIs(
+			custom_scan_barcode(
+				"BATCH-1",
+				{
+					"operational_warehouse": "Stores - C",
+					"operational_doctype": "Stock Reconciliation",
+				},
+			),
+			core_result,
+		)
+		resolve.assert_not_called()
+
 
 class TestBatchScanIntegration(IntegrationTestCase):
 	def setUp(self):
 		super().setUp()
+		self.addCleanup(frappe.db.rollback)
 		self._scan_values = []
 		self.stock_uom = fixtures.base_uom()
 		self.custom_uom = fixtures.custom_uom()
@@ -167,7 +296,7 @@ class TestBatchScanIntegration(IntegrationTestCase):
 		self.assertNotIn("uom", data)
 		self.assertNotIn("conversion_factor", data)
 
-	def test_non_batch_scan_passes_core_result_through(self):
+	def test_non_batch_scan_uses_operational_uom_when_barcode_has_no_uom(self):
 		barcode = f"TEST-SCAN-BARCODE-{frappe.generate_hash(length=10)}"
 		self._remember_scan_value(barcode)
 		frappe.get_doc(
@@ -184,7 +313,8 @@ class TestBatchScanIntegration(IntegrationTestCase):
 
 		self.assertEqual(data["barcode"], barcode)
 		self.assertEqual(data["item_code"], self.item_code)
-		self.assertNotIn("conversion_factor", data)
+		self.assertEqual(data["uom"], self.custom_uom)
+		self.assertEqual(data["conversion_factor"], 1000.0)
 
 	def test_missing_conversion_factor_raises_before_returning(self):
 		frappe.db.delete(

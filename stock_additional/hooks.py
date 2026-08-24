@@ -32,6 +32,30 @@ fixtures = [
 	},
 ]
 
+TRANSACTION_DOCTYPES = [
+	"Quotation",
+	"Sales Order",
+	"Delivery Note",
+	"Sales Invoice",
+	"POS Invoice",
+	"Supplier Quotation",
+	"Purchase Order",
+	"Purchase Receipt",
+	"Purchase Invoice",
+	"Material Request",
+	"Stock Entry",
+	"Pick List",
+	"Subcontracting Order",
+	"Subcontracting Receipt",
+]
+
+TRANSACTION_ASSETS = [
+	"public/js/operational_uom/core.js",
+	"public/js/operational_uom/scanner.js",
+]
+
+doctype_js = {doctype: TRANSACTION_ASSETS for doctype in TRANSACTION_DOCTYPES}
+
 # Each item in the list will be shown as an app in the apps page
 # add_to_apps_screen = [
 # 	{
