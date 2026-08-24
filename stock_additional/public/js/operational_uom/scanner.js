@@ -55,7 +55,7 @@ frappe.provide("stock_additional.operational_uom");
 		if (!scans || !barcode) return;
 
 		for (const scan of scans) {
-			if (scan.data?.barcode === barcode) return scan;
+			if (scan.data?.barcode === barcode && !scan.row) return scan;
 		}
 	}
 
@@ -158,7 +158,12 @@ frappe.provide("stock_additional.operational_uom");
 
 		if (originalUpdateTable) {
 			prototype.update_table = function (data) {
-				const scan = { data: data || {} };
+				const scan = {
+					data: data || {},
+					token: hasExplicitBarcodeData(data)
+						? state.reservePendingExplicitItemCode?.(data.item_code)
+						: undefined,
+				};
 				let scans = pendingScans.get(this);
 				if (!scans) {
 					scans = new Set();
@@ -185,11 +190,18 @@ frappe.provide("stock_additional.operational_uom");
 		const originalSetBarcode = prototype.set_barcode;
 		if (originalSetBarcode) {
 			prototype.set_barcode = function (row, barcode) {
-				const pending = pendingBarcodeScan(this, barcode);
+				const scans = pendingScans.get(this);
+				const pending =
+					(scans &&
+						isWeakKey(row) &&
+						[...scans].find(
+							(scan) => scan.row === row && scan.data?.barcode === barcode,
+						)) ||
+					pendingBarcodeScan(this, barcode);
 				const data = pending?.data;
-				if (isWeakKey(row)) rowScans.delete(row);
-				if (hasExplicitBarcodeData(data) && !pending.token) {
-					pending.token = state.reservePendingExplicitItemCode?.(data.item_code);
+				if (isWeakKey(row)) {
+					rowScans.delete(row);
+					if (pending) pending.row = row;
 				}
 				if (barcode) {
 					rememberRowScan(row, {

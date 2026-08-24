@@ -17,14 +17,17 @@ frappe.provide("stock_additional.operational_uom");
 		const items = selector?.items;
 		if (!item?.item_code || !Array.isArray(items)) return;
 
-		const normalize = (value) => (value === "" || value === null || value === "undefined" ? undefined : value);
-		const exact = items.find(
-			(candidate) =>
-				candidate?.item_code === item.item_code &&
-				normalize(candidate.batch_no) === normalize(item.batch_no) &&
-				normalize(candidate.uom) === normalize(item.uom),
+		const normalize = (value) =>
+			value === undefined || value === null || value === "" || value === "undefined"
+				? undefined
+				: value;
+		const identityFields = ["item_code", "batch_no", "serial_no", "uom", "stock_uom"];
+		const matches = items.filter((candidate) =>
+			identityFields.every(
+				(field) => normalize(candidate?.[field]) === normalize(item[field]),
+			),
 		);
-		return exact || items.find((candidate) => candidate?.item_code === item.item_code);
+		return matches.length === 1 ? matches[0] : undefined;
 	}
 
 	function enrichSelectedItem(selector, args) {

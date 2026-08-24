@@ -569,9 +569,12 @@ test("POS item selector restores explicit barcode data from the selected search 
 			this.items = [
 				{
 					item_code: "ITEM-SELECTED",
+					serial_no: "undefined",
 					barcode: "B-SELECTED",
 					conversion_factor: 12,
 					batch_no: "BATCH-1",
+					uom: "Box",
+					stock_uom: "Pcs",
 				},
 			];
 			this.bind_events();
@@ -621,6 +624,99 @@ test("POS item selector restores explicit barcode data from the selected search 
 			},
 		},
 	]);
+});
+
+test("POS item selector leaves a stale same-item result unchanged", () => {
+	const selected = [];
+	const item = {
+		item_code: "ITEM-STALE",
+		batch_no: "BATCH-1",
+		serial_no: undefined,
+		uom: "Box",
+		stock_uom: "Pcs",
+	};
+	class ItemSelector {
+		constructor({ events }) {
+			this.events = events;
+			this.items = [
+				{
+					item_code: "ITEM-STALE",
+					batch_no: "BATCH-1",
+					serial_no: undefined,
+					uom: "Pcs",
+					stock_uom: "Pcs",
+					barcode: "B-STALE",
+					conversion_factor: 1,
+				},
+			];
+			this.bind_events();
+		}
+
+		bind_events() {
+			this.click = () => this.events.item_selected({ item });
+		}
+	}
+	class Controller {}
+	const context = loadOperationalUOM({
+		pointOfSale: true,
+		posController: Controller,
+		posItemSelector: ItemSelector,
+		pointOfSalePage() {},
+	});
+	context.frappe.pages["point-of-sale"].on_page_load({});
+	const selector = new context.erpnext.PointOfSale.ItemSelector({
+		events: { item_selected: (args) => selected.push(args) },
+	});
+	selector.click();
+
+	assert.equal(selected.length, 1);
+	assert.deepEqual(selected[0].item, item);
+	assert.equal("barcode" in selected[0].item, false);
+	assert.equal("conversion_factor" in selected[0].item, false);
+});
+
+test("POS item selector does not enrich duplicate identical search results", () => {
+	const selected = [];
+	const item = {
+		item_code: "ITEM-DUPLICATE",
+		batch_no: "BATCH-1",
+		serial_no: undefined,
+		uom: "Box",
+		stock_uom: "Pcs",
+	};
+	const stored = {
+		...item,
+		barcode: "B-DUPLICATE",
+		conversion_factor: 12,
+	};
+	class ItemSelector {
+		constructor({ events }) {
+			this.events = events;
+			this.items = [{ ...stored }, { ...stored }];
+			this.bind_events();
+		}
+
+		bind_events() {
+			this.click = () => this.events.item_selected({ item });
+		}
+	}
+	class Controller {}
+	const context = loadOperationalUOM({
+		pointOfSale: true,
+		posController: Controller,
+		posItemSelector: ItemSelector,
+		pointOfSalePage() {},
+	});
+	context.frappe.pages["point-of-sale"].on_page_load({});
+	const selector = new context.erpnext.PointOfSale.ItemSelector({
+		events: { item_selected: (args) => selected.push(args) },
+	});
+	selector.click();
+
+	assert.equal(selected.length, 1);
+	assert.deepEqual(selected[0].item, item);
+	assert.equal("barcode" in selected[0].item, false);
+	assert.equal("conversion_factor" in selected[0].item, false);
 });
 
 test("item_code wrapper rechecks linked and serialized rows after core details", async () => {
@@ -787,6 +883,99 @@ test("barcode intent is explicit before scanner set_item triggers item_code", as
 	assert.equal(row.uom, "Box");
 	assert.equal(state.explicitRows.has(row.name), true);
 	assert.equal(state.pendingExplicitItemCodes.has("ITEM-1"), false);
+});
+
+test("concurrent identical barcode scans consume one explicit token per row", async () => {
+	let context;
+	let rowNumber = 0;
+	const rows = [];
+	const scannerClass = class BarcodeScanner {
+		constructor({ frm }) {
+			this.frm = frm;
+			this.items_table_name = "items";
+		}
+
+		update_table(data) {
+			const row = {
+				name: `ROW-SAME-BARCODE-${++rowNumber}`,
+				doctype: "Sales Invoice Item",
+				__islocal: true,
+				item_code: null,
+				barcode: null,
+				uom: null,
+				qty: 1,
+				stock_qty: 1,
+				conversion_factor: 1,
+				warehouse: "Stores - C",
+			};
+			rows.push(row);
+			this.frm.doc.items.push(row);
+			this.set_barcode(row, data.barcode);
+			return this.set_item(row, data.item_code)
+				.then(() => this.set_barcode_uom(row, data.uom))
+				.then(() => row);
+		}
+
+		set_barcode(row, barcode) {
+			row.barcode = barcode;
+		}
+
+		set_item(row, itemCode) {
+			return context.frappe.model.set_value(row.doctype, row.name, { item_code: itemCode });
+		}
+
+		set_barcode_uom(row, uom) {
+			return context.frappe.model.set_value(row.doctype, row.name, { uom });
+		}
+	};
+	const frm = {
+		doc: { doctype: "Sales Invoice", items: [], set_warehouse: "Stores - C" },
+		cscript: {
+			item_code: () => undefined,
+			uom: () => undefined,
+		},
+	};
+	context = loadOperationalUOM({ scannerClass });
+	context.frappe.get_doc = (_doctype, name) => frm.doc.items.find((row) => row.name === name);
+	context.frappe.after_server_call = async () => {};
+	context.frappe.xcall = async () => {
+		throw new Error("each barcode row must consume its own explicit token");
+	};
+	context.frappe.model = {
+		set_value: async (_doctype, name, values) => {
+			const row = frm.doc.items.find((candidate) => candidate.name === name);
+			Object.assign(row, values);
+			if (values.item_code) await frm.cscript.item_code(frm.doc, row.doctype, row.name);
+			if (values.uom) await frm.cscript.uom(frm.doc, row.doctype, row.name);
+		},
+	};
+	const state = context.stock_additional.operational_uom;
+	let consumedTokens = 0;
+	const consumePendingExplicitItemCode = state.consumePendingExplicitItemCode;
+	state.consumePendingExplicitItemCode = (itemCode) => {
+		const token = consumePendingExplicitItemCode(itemCode);
+		if (token) consumedTokens += 1;
+		return token;
+	};
+	state.install_transaction_adapter(frm);
+	state.install_scanner_adapter(frm);
+	const scanner = new context.erpnext.utils.BarcodeScanner({ frm });
+	const data = {
+		item_code: "ITEM-SAME-BARCODE",
+		barcode: "BARCODE-SAME",
+		uom: "Box",
+		conversion_factor: 12,
+	};
+
+	const first = scanner.update_table(data);
+	const second = scanner.update_table(data);
+	await assert.doesNotReject(Promise.all([first, second]));
+
+	assert.equal(rows.length, 2);
+	assert.equal(state.explicitRows.has(rows[0].name), true);
+	assert.equal(state.explicitRows.has(rows[1].name), true);
+	assert.equal(consumedTokens, 2);
+	assert.equal(state.pendingExplicitItemCodes.has(data.item_code), false);
 });
 
 test("stale warehouse responses cannot overwrite the latest row request", async () => {
