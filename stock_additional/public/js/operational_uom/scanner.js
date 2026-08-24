@@ -2,8 +2,51 @@ frappe.provide("stock_additional.operational_uom");
 
 (() => {
 	const state = globalThis.stock_additional.operational_uom;
-	const activeScans = new WeakMap();
+	const pendingScans = new WeakMap();
+	const rowScans = new WeakMap();
 	const scannerAdapterMarker = Symbol.for("stock_additional.operational_uom.scanner_adapter");
+
+	function isWeakKey(value) {
+		return value !== null && (typeof value === "object" || typeof value === "function");
+	}
+
+	function rememberRowScan(row, data) {
+		if (!isWeakKey(row) || !data) return;
+
+		const scan = rowScans.get(row) || {};
+		if (data.barcode) scan.barcode = data.barcode;
+		if (data.batch_no) scan.batch_no = data.batch_no;
+		rowScans.set(row, scan);
+	}
+
+	function matchingPendingScan(scanner, row) {
+		const scans = pendingScans.get(scanner);
+		if (!scans || !isWeakKey(row)) return;
+
+		for (const scan of scans) {
+			const data = scan.data;
+			if (
+				(data.barcode && row.barcode === data.barcode) ||
+				(data.batch_no && row.batch_no === data.batch_no)
+			) {
+				return data;
+			}
+		}
+	}
+
+	function rowScan(row) {
+		if (!isWeakKey(row)) return;
+		if (row.barcode) return { barcode: row.barcode };
+		if (row.batch_no) return { batch_no: row.batch_no };
+	}
+
+	function removePendingScan(scanner, scan) {
+		const scans = pendingScans.get(scanner);
+		if (!scans) return;
+
+		scans.delete(scan);
+		if (!scans.size) pendingScans.delete(scanner);
+	}
 
 	function childRow(frm, scanner) {
 		const tableName = scanner?.items_table_name || "items";
@@ -89,32 +132,70 @@ frappe.provide("stock_additional.operational_uom");
 
 		if (originalUpdateTable) {
 			prototype.update_table = function (data) {
-				activeScans.set(this, data || {});
+				const scan = { data: data || {} };
+				let scans = pendingScans.get(this);
+				if (!scans) {
+					scans = new Set();
+					pendingScans.set(this, scans);
+				}
+				scans.add(scan);
+
 				let result;
 				try {
 					result = originalUpdateTable.apply(this, arguments);
 				} catch (error) {
-					activeScans.delete(this);
+					removePendingScan(this, scan);
 					throw error;
 				}
 
 				if (result && typeof result.finally === "function") {
-					return result.finally(() => activeScans.delete(this));
+					return result.finally(() => removePendingScan(this, scan));
 				}
-				activeScans.delete(this);
+				removePendingScan(this, scan);
 				return result;
+			};
+		}
+
+		const originalSetBarcode = prototype.set_barcode;
+		if (originalSetBarcode) {
+			prototype.set_barcode = function (row, barcode) {
+				if (isWeakKey(row)) rowScans.delete(row);
+				if (barcode) rememberRowScan(row, { barcode });
+				return originalSetBarcode.apply(this, arguments);
+			};
+		}
+
+		const originalSetBatchNo = prototype.set_batch_no;
+		if (originalSetBatchNo) {
+			prototype.set_batch_no = function (row, batchNo) {
+				if (batchNo) rememberRowScan(row, { batch_no: batchNo });
+				return originalSetBatchNo.apply(this, arguments);
 			};
 		}
 
 		if (originalSetBarcodeUOM) {
 			prototype.set_barcode_uom = function (row, uom) {
-				const data = activeScans.get(this);
+				const data = rowScans.get(row) || matchingPendingScan(this, row) || rowScan(row);
+				if (data) rememberRowScan(row, data);
 				if (uom && data?.barcode) {
 					state.markExplicit(row);
 				} else if (uom && data?.batch_no) {
 					state.markAutomatic(row);
 				}
-				return originalSetBarcodeUOM.apply(this, arguments);
+
+				let result;
+				try {
+					result = originalSetBarcodeUOM.apply(this, arguments);
+				} catch (error) {
+					if (isWeakKey(row)) rowScans.delete(row);
+					throw error;
+				}
+
+				if (result && typeof result.finally === "function") {
+					return result.finally(() => rowScans.delete(row));
+				}
+				if (isWeakKey(row)) rowScans.delete(row);
+				return result;
 			};
 		}
 
