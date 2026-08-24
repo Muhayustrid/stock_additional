@@ -6,7 +6,7 @@ const vm = require("node:vm");
 
 const ASSET_ROOT = path.resolve(__dirname, "../../public/js/operational_uom");
 
-function loadOperationalUOM({ scannerClass } = {}) {
+function loadOperationalUOM({ scannerClass, pointOfSale = false, pointOfSalePage, posController } = {}) {
 	const context = {
 		console,
 		Map,
@@ -32,9 +32,18 @@ function loadOperationalUOM({ scannerClass } = {}) {
 	if (scannerClass) {
 		context.erpnext.utils.BarcodeScanner = scannerClass;
 	}
+	if (pointOfSale) {
+		context.frappe.pages = {
+			"point-of-sale": { on_page_load: pointOfSalePage || (() => undefined) },
+		};
+		context.frappe.require = (_asset, callback) => callback?.();
+		context.erpnext.PointOfSale = { Controller: posController };
+	}
 
 	vm.createContext(context);
-	for (const filename of ["core.js", "scanner.js", "transaction.js"]) {
+	const filenames = ["core.js", "scanner.js", "transaction.js"];
+	if (pointOfSale) filenames.push("point_of_sale.js");
+	for (const filename of filenames) {
 		const source = fs.readFileSync(path.join(ASSET_ROOT, filename), "utf8");
 		vm.runInContext(source, context, { filename });
 	}
@@ -340,6 +349,84 @@ test("item_code wrapper preserves barcode and pending explicit UOM choices", asy
 	assert.equal(state.explicitRows.has("ROW-BARCODE"), true);
 	assert.equal(state.explicitRows.has("ROW-PENDING"), true);
 	assert.equal(state.pendingExplicitItemCodes.has("ITEM-2"), false);
+});
+
+test("POS barcode explicitness requires barcode and conversion factor", () => {
+	const { isExplicitPOSBarcode } = loadOperationalUOM({ pointOfSale: true }).stock_additional.operational_uom;
+
+	assert.equal(isExplicitPOSBarcode({ barcode: "B-1", conversion_factor: 12 }), true);
+	assert.equal(isExplicitPOSBarcode({ batch_no: "LOT-1", uom: "Pcs" }), false);
+	assert.equal(isExplicitPOSBarcode({ barcode: "B-2", uom: "Pcs" }), false);
+});
+
+test("POS pending explicit markers are cleaned after add_item resolves or rejects", async () => {
+	const events = [];
+	let reject = false;
+	const rejection = new Error("POS add failed");
+	let state;
+	class Controller {
+		add_item(args) {
+			const itemCode = args?.item?.item_code;
+			events.push({ itemCode, pending: state.pendingExplicitItemCodes.has(itemCode) });
+			return reject ? Promise.reject(rejection) : Promise.resolve("added");
+		}
+	}
+	const pageThis = { page: true };
+	const pageCalls = [];
+	const pageResult = { loaded: true };
+	const context = loadOperationalUOM({
+		pointOfSale: true,
+		posController: Controller,
+		pointOfSalePage(...args) {
+			pageCalls.push({ thisValue: this, args });
+			return pageResult;
+		},
+	});
+	state = context.stock_additional.operational_uom;
+
+	const page = context.frappe.pages["point-of-sale"];
+	assert.equal(page.on_page_load.call(pageThis, "wrapper"), pageResult);
+	assert.deepEqual(pageCalls, [{ thisValue: pageThis, args: ["wrapper"] }]);
+
+	const controller = new context.erpnext.PointOfSale.Controller();
+	await assert.doesNotReject(controller.add_item({ item: { item_code: "ITEM-1", barcode: "B-1", conversion_factor: 12 } }));
+	assert.deepEqual(events, [{ itemCode: "ITEM-1", pending: true }]);
+	assert.equal(state.pendingExplicitItemCodes.has("ITEM-1"), false);
+
+	reject = true;
+	await assert.rejects(
+		controller.add_item({ item: { item_code: "ITEM-2", barcode: "B-2", conversion_factor: 24 } }),
+		rejection,
+	);
+	assert.deepEqual(events[1], { itemCode: "ITEM-2", pending: true });
+	assert.equal(state.pendingExplicitItemCodes.has("ITEM-2"), false);
+});
+
+test("POS pending explicit marker survives overlapping additions of the same item", async () => {
+	const deferred = [];
+	let state;
+	class Controller {
+		add_item() {
+			return new Promise((resolve) => deferred.push(resolve));
+		}
+	}
+	const context = loadOperationalUOM({ pointOfSale: true, posController: Controller });
+	state = context.stock_additional.operational_uom;
+	context.frappe.pages["point-of-sale"].on_page_load({});
+	const controller = new context.erpnext.PointOfSale.Controller();
+	const item = { item_code: "ITEM-SAME", barcode: "B-SAME", conversion_factor: 12 };
+
+	const first = controller.add_item({ item });
+	const second = controller.add_item({ item });
+	assert.equal(state.pendingExplicitItemCodes.has("ITEM-SAME"), true);
+
+	deferred[0]();
+	await first;
+	assert.equal(state.pendingExplicitItemCodes.has("ITEM-SAME"), true);
+
+	deferred[1]();
+	await second;
+	assert.equal(state.pendingExplicitItemCodes.has("ITEM-SAME"), false);
 });
 
 test("item_code wrapper rechecks linked and serialized rows after core details", async () => {

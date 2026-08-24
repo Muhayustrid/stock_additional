@@ -63,3 +63,28 @@ class TestERPNextSourceContracts(IntegrationTestCase):
 			"item_code: (frm, cdt, cdn) =>", pick_text, "SOURCE CONTRACT: missing Pick List Item item_code"
 		)
 		self.assertIn("get_item_details(row.item_code, row.uom, row.warehouse", pick_text)
+
+	def test_point_of_sale_lifecycle_contract(self):
+		page = Path(erpnext.__file__).parent / "selling/page/point_of_sale/point_of_sale.js"
+		self.assertIn(
+			'frappe.require("point-of-sale.bundle.js"',
+			page.read_text(),
+			"SOURCE CONTRACT: POS page must load point-of-sale.bundle.js",
+		)
+
+		controller = Path(erpnext.__file__).parent / "selling/page/point_of_sale/pos_controller.js"
+		controller_text = controller.read_text()
+		self.assertTrue(
+			"async add_item(" in controller_text or "async on_cart_update(args)" in controller_text,
+			"SOURCE CONTRACT: missing POS item-add lifecycle method",
+		)
+		self.assertIn(
+			"await this.trigger_new_item_events(item_row)",
+			controller_text,
+			"SOURCE CONTRACT: POS item-add lifecycle must trigger new-item events",
+		)
+		self.assertIn(
+			'await this.frm.script_manager.trigger("item_code"',
+			controller_text,
+			"SOURCE CONTRACT: POS new-item lifecycle must trigger item_code",
+		)

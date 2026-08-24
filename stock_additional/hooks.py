@@ -57,6 +57,13 @@ TRANSACTION_ASSETS = [
 
 doctype_js = {doctype: TRANSACTION_ASSETS for doctype in TRANSACTION_DOCTYPES}
 
+page_js = {
+	"point-of-sale": [
+		"public/js/operational_uom/core.js",
+		"public/js/operational_uom/point_of_sale.js",
+	],
+}
+
 # Each item in the list will be shown as an app in the apps page
 # add_to_apps_screen = [
 # 	{

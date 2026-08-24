@@ -29,6 +29,10 @@ TRANSACTION_ASSETS = [
 	"public/js/operational_uom/transaction.js",
 	"public/js/operational_uom/scanner.js",
 ]
+POS_ASSETS = [
+	"public/js/operational_uom/core.js",
+	"public/js/operational_uom/point_of_sale.js",
+]
 
 
 class TestStockHooks(IntegrationTestCase):
@@ -189,3 +193,9 @@ class TestStockHooks(IntegrationTestCase):
 		hooks = importlib.import_module("stock_additional.hooks")
 		self.assertNotIn("Batch", hooks.doctype_js)
 		self.assertNotIn("Stock Reconciliation", hooks.doctype_js)
+
+	def test_point_of_sale_page_assets_have_exact_shape(self):
+		hooks = importlib.import_module("stock_additional.hooks")
+		self.assertEqual(hooks.page_js, {"point-of-sale": POS_ASSETS})
+		for asset in POS_ASSETS:
+			self.assertTrue((Path(__file__).parents[1] / asset).is_file(), asset)
