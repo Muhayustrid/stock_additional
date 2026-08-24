@@ -1,8 +1,8 @@
 # Operational UOM Project State
 
 **Last updated:** 2026-08-25
-**Status:** Tasks 1–6 of 12 are complete and independently reviewed. Standard Desk and installed ERPNext POS lifecycles now preserve Operational UOM and explicit barcode choices.
-**Resume here:** Continue the canonical SDD loop with Task 7 after the Task 6 checkpoint commit.
+**Status:** Tasks 1–7 of 12 are complete and independently reviewed. Batch form balances now expose read-only global and warehouse Operational UOM values.
+**Resume here:** Continue the canonical SDD loop with Task 8 after the Task 7 checkpoint commit.
 
 This file is the active checkpoint for `stock_additional`. Read `AGENTS.md`, then `CLAUDE.md`, then
 this file before work starts. Git, installed source, executable tests, and site data override this
@@ -70,11 +70,13 @@ Batch selection, Stock Reconciliation, and app-owned stock balance reports.
 - Task 6 complete: `fd1624a` adds POS integration; fixes through `a175325` adapt the installed
   `on_cart_update`/selector lifecycle, install the internal form adapter, and make scanner/POS
   explicit intent ownership invocation- and row-safe. Round-5 scoped review passed cleanly.
+- Task 7 complete: `cbc5e32` adds the Batch endpoint/dashboard; `b06553b` fixes GET dispatch,
+  refresh races, and installed row-shape contracts. Scoped review passed.
 - Installed Frappe required two minimal additions omitted by the plan snippet: the conventional
   child controller module and `"doctype": "Custom Field"` on the new fixture record.
 - The plan-specific SDD ledger records the complete task/interface conflict table and all autonomous
   rulings at `.superpowers/sdd/2026-08-24-operational-uom/progress.md`.
-- Tasks 7–12 remain and must continue serially with a fresh implementer and independent review per
+- Tasks 8–12 remain and must continue serially with a fresh implementer and independent review per
   task.
 
 ## Verification evidence
@@ -161,6 +163,14 @@ Task 6 verification:
 - Four relevant cross-app barcode contracts pass; unrelated POS/auth/custom-field contracts remain
   RED on the test site and are tracked for the final regression gate.
 
+Task 7 verification:
+
+- Batch endpoint tests passed 2/2; Node passed 38/38; hooks 11, source contracts 5, resolver 15, and
+  quantity 22 all passed.
+- Tests prove permission-first/read-only behavior, two non-empty warehouse rows, negative inclusion,
+  zero omission, exact bulk pairs, GET dispatch, reversed-refresh stale suppression, and escaping.
+- Two-form WeakMap isolation remains a deferred test-coverage minor in the SDD ledger.
+
 ## Open problems and decisions
 
 - The legacy hook text in `AGENTS.md` still describes one fixture; the approved Operational UOM
@@ -176,10 +186,10 @@ Task 6 verification:
 
 ## Next actions
 
-1. Commit this durable Task 6 checkpoint and generate the Task 7 brief.
-2. Add RED Batch permission/total/warehouse tests, including every non-empty warehouse row.
-3. Implement the read-only bulk-resolved Batch endpoint and minimal dashboard section.
-4. Run Batch/source/hook tests; commit, package, and independently review Task 7.
+1. Commit this durable Task 7 checkpoint and generate the Task 8 brief.
+2. Add RED selector conversion/availability tests while preserving Stock UOM entries and bundle args.
+3. Implement minimal prototype controls/display wrappers and register selector after scanner.
+4. Run Node/source/hook checks; commit, package, and independently review Task 8.
 
 ## Checkpoint maintenance
 
