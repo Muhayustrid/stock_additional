@@ -77,7 +77,8 @@ class TestOperationalBatchBalance(IntegrationTestCase):
 		)
 		warehouse_rows = [
 			{"warehouse": self.warehouse_a, "qty": 24},
-			{"warehouse": self.warehouse_b, "qty": 1},
+			{"warehouse": self.warehouse_b, "qty": -1},
+			{"warehouse": self.warehouse_b, "qty": 0},
 		]
 
 		with (
@@ -125,11 +126,11 @@ class TestOperationalBatchBalance(IntegrationTestCase):
 					},
 					{
 						"warehouse": self.warehouse_b,
-						"stock_qty": 1.0,
+						"stock_qty": -1.0,
 						"stock_uom": self.stock_uom,
-						"operational_qty": 1 / 12,
+						"operational_qty": -1 / 12,
 						"operational_uom": self.pack_uom,
-						"display": f"0 {self.pack_uom} + 1 {self.stock_uom} (1 {self.stock_uom})",
+						"display": f"-0.083 {self.pack_uom} (-1 {self.stock_uom})",
 					},
 				],
 			},

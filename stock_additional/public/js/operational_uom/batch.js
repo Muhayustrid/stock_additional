@@ -1,4 +1,6 @@
 (() => {
+	const refreshVersions = new WeakMap();
+
 	function escapeText(value) {
 		const text = String(value ?? "");
 		if (typeof frappe.utils?.escape_html === "function") return frappe.utils.escape_html(text);
@@ -36,11 +38,15 @@
 
 	frappe.ui.form.on("Batch", {
 		refresh(frm) {
+			const version = (refreshVersions.get(frm) || 0) + 1;
+			refreshVersions.set(frm, version);
 			if (frm.is_new()) return;
 			frappe.call({
+				type: "GET",
 				method: "stock_additional.batch.get_operational_batch_balance",
 				args: { batch_no: frm.doc.name },
 				callback: (response) => {
+					if (refreshVersions.get(frm) !== version) return;
 					if (response.message) render(frm, response.message);
 				},
 			});

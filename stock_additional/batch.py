@@ -32,13 +32,11 @@ def get_operational_batch_balance(batch_no: str) -> dict:
 
 	total_resolution = resolve_operational_uom(batch.item, None)
 	total_stock_qty = flt(batch.batch_qty)
-	pairs = list(
-		dict.fromkeys(
-			(batch.item, row.get("warehouse"))
-			for row in warehouse_rows
-			if row.get("warehouse") and flt(row.get("qty")) != 0
-		)
-	)
+	pairs = [
+		(batch.item, row.get("warehouse"))
+		for row in warehouse_rows
+		if row.get("warehouse") and flt(row.get("qty")) != 0
+	]
 	resolutions = resolve_operational_uoms(pairs) if pairs else {}
 
 	warehouses = []

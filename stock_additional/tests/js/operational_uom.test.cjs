@@ -6,6 +6,133 @@ const vm = require("node:vm");
 
 const ASSET_ROOT = path.resolve(__dirname, "../../public/js/operational_uom");
 
+function loadBatchAdapter() {
+	const calls = [];
+	const handlers = {};
+	const sections = [];
+	const context = {
+		console,
+		Map,
+		Promise,
+		Set,
+		Symbol,
+		WeakMap,
+	};
+
+	context.__ = (text) => text;
+	context.frappe = {
+		utils: {
+			escape_html: (text) => String(text).replace(/[&<>"']/g, (character) => ({
+				"&": "&amp;",
+				"<": "&lt;",
+				">": "&gt;",
+				'"': "&quot;",
+				"'": "&#39;",
+			}[character])),
+		},
+		ui: {
+			form: {
+				on(doctype, events) {
+					handlers[doctype] = events;
+				},
+			},
+		},
+		call(options) {
+			calls.push(options);
+		},
+	};
+	context.$ = (html) => {
+		const node = {
+			html,
+			appendTo(target) {
+				target.nodes.push(node);
+				return node;
+			},
+			append(content) {
+				node.html += content;
+				return node;
+			},
+		};
+		return node;
+	};
+
+	const source = fs.readFileSync(path.join(ASSET_ROOT, "batch.js"), "utf8");
+	vm.createContext(context);
+	vm.runInContext(source, context, { filename: "batch.js" });
+
+	function form() {
+		return {
+			doc: { name: "BATCH-1" },
+			is_new: () => false,
+			dashboard: {
+				add_section(id, title) {
+					const section = { id, title, nodes: [] };
+					sections.push(section);
+					return section;
+				},
+				show() {},
+			},
+		};
+	}
+
+	return { calls, form, handlers, sections };
+}
+
+function batchMessage(label, warehouse = "Warehouse - C") {
+	return {
+		item_code: "ITEM-1",
+		total: {
+			stock_qty: 24,
+			stock_uom: "Pcs",
+			operational_qty: 2,
+			operational_uom: "Pack",
+			display: `${label} 2 Pack (24 Pcs)`,
+		},
+		warehouses: [
+			{
+				warehouse,
+				stock_qty: 24,
+				stock_uom: "Pcs",
+				operational_qty: 2,
+				operational_uom: "Pack",
+				display: `${label} 2 Pack (24 Pcs)`,
+			},
+		],
+	};
+}
+
+test("Batch refresh skips new documents and calls the GET endpoint", () => {
+	const adapter = loadBatchAdapter();
+	const refresh = adapter.handlers.Batch.refresh;
+	const newForm = adapter.form();
+	newForm.is_new = () => true;
+	refresh(newForm);
+	assert.equal(adapter.calls.length, 0);
+
+	refresh(adapter.form());
+	assert.equal(adapter.calls.length, 1);
+	assert.equal(adapter.calls[0].type, "GET");
+	assert.equal(adapter.calls[0].method, "stock_additional.batch.get_operational_batch_balance");
+});
+
+test("Batch refresh renders only the latest response and escapes display text", () => {
+	const adapter = loadBatchAdapter();
+	const refresh = adapter.handlers.Batch.refresh;
+	const form = adapter.form();
+	refresh(form);
+	refresh(form);
+	assert.equal(adapter.calls.length, 2);
+
+	adapter.calls[1].callback({ message: batchMessage("LATEST <safe>", "Warehouse <B> - C") });
+	adapter.calls[0].callback({ message: batchMessage("STALE") });
+
+	assert.equal(adapter.sections.length, 1);
+	const rendered = adapter.sections[0].nodes.map((node) => node.html).join(" ");
+	assert.match(rendered, /LATEST &lt;safe&gt;/);
+	assert.match(rendered, /Warehouse &lt;B&gt; - C/);
+	assert.doesNotMatch(rendered, /STALE/);
+});
+
 function loadOperationalUOM({
 	scannerClass,
 	pointOfSale = false,

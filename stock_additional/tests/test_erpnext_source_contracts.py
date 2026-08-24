@@ -38,6 +38,22 @@ class TestERPNextSourceContracts(IntegrationTestCase):
 		self.assertIn("if not (batch_no and warehouse):", get_batch_qty)
 		self.assertIn("return batches", get_batch_qty)
 
+		serial_batch_bundle = (
+			Path(erpnext.__file__).parent / "stock/doctype/serial_and_batch_bundle/serial_and_batch_bundle.py"
+		)
+		serial_batch_bundle_text = serial_batch_bundle.read_text()
+		available_batches_start = serial_batch_bundle_text.index("def get_available_batches(kwargs):")
+		available_batches_end = serial_batch_bundle_text.index(
+			"\n\n# For work order and subcontracting", available_batches_start
+		)
+		available_batches = serial_batch_bundle_text[available_batches_start:available_batches_end]
+		for output_field in (
+			"batch_ledger.warehouse",
+			'Sum(batch_ledger.qty).as_("qty")',
+			".groupby(batch_ledger.batch_no, batch_ledger.warehouse)",
+		):
+			self.assertIn(output_field, available_batches)
+
 	def test_barcode_scanner_methods_keep_adapter_contract(self):
 		source = Path(erpnext.__file__).parent / "public/js/utils/barcode_scanner.js"
 		text = source.read_text()
