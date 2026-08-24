@@ -1,8 +1,8 @@
 # Operational UOM Project State
 
 **Last updated:** 2026-08-25
-**Status:** Tasks 1–2 of 12 are complete and independently reviewed. The schema and central Operational UOM resolver are in place.
-**Resume here:** Continue the canonical SDD loop with Task 3 after the Task 2 checkpoint commit.
+**Status:** Tasks 1–3 of 12 are complete and independently reviewed. Schema, resolution, quantity services, and read-only APIs are in place.
+**Resume here:** Continue the canonical SDD loop with Task 4 after the Task 3 checkpoint commit.
 
 This file is the active checkpoint for `stock_additional`. Read `AGENTS.md`, then `CLAUDE.md`, then
 this file before work starts. Git, installed source, executable tests, and site data override this
@@ -58,11 +58,14 @@ Batch selection, Stock Reconciliation, and app-owned stock balance reports.
   contracts, and the exact validation hook target.
 - Task 2 fix round 1 complete: `42c2a1b` rejects missing UOM masters across scalar, bulk, and Item
   validation paths. Independent scoped re-review passed with no new breakage.
+- Task 3 complete: `0943af3` adds quantity conversion/display/count helpers and permission-checked
+  GET APIs. Fix `1832a19` honors field precision, preserves raw remainder decisions, and rejects
+  missing or incompatible count inputs. Independent scoped re-review passed.
 - Installed Frappe required two minimal additions omitted by the plan snippet: the conventional
   child controller module and `"doctype": "Custom Field"` on the new fixture record.
 - The plan-specific SDD ledger records the complete task/interface conflict table and all autonomous
   rulings at `.superpowers/sdd/2026-08-24-operational-uom/progress.md`.
-- Tasks 3–12 remain and must continue serially with a fresh implementer and independent review per
+- Tasks 4–12 remain and must continue serially with a fresh implementer and independent review per
   task.
 
 ## Verification evidence
@@ -107,6 +110,17 @@ Task 2 verification on `stock-fresh.localhost`:
   format check still reports the pre-existing Operational UOM plan Markdown, which Task 2 did not
   modify.
 
+Task 3 verification on `stock-fresh.localhost`:
+
+- Quantity and API modules failed RED on their missing modules, then passed 22 and 6 tests after the
+  implementation and review fix.
+- Full `stock_additional` passed 43 integration and 61 unspecified-category tests.
+- Six literal display vectors pass at Frappe precision 3; a separate regression proves precision 2
+  renders `2.50` rather than forcing three decimals.
+- Tests cover zero/negative/non-finite factors, sub-precision positive remainder, missing and
+  incompatible count modes, exact permission checks, and API response shapes.
+- Scoped Ruff check/format, `git diff --check`, and `git show --check` passed.
+
 ## Open problems and decisions
 
 - The legacy hook text in `AGENTS.md` still describes one fixture; the approved Operational UOM
@@ -122,11 +136,12 @@ Task 2 verification on `stock-fresh.localhost`:
 
 ## Next actions
 
-1. Commit this durable Task 2 checkpoint and generate the Task 3 brief from that base.
-2. Implement conversion, display, and count validation through strict RED-GREEN-REFACTOR, including
-   the six literal cross-language display vectors recorded in the ledger ruling.
-3. Implement permission-checked read-only GET APIs and run both Task 3 focused modules.
-4. Commit, package the full Task 3 range, and dispatch an independent spec-and-quality reviewer.
+1. Commit this durable Task 3 checkpoint and generate the Task 4 brief from that base.
+2. Extend server scanner tests first, including `ctx=None`/non-object JSON, serialized/barcode
+   precedence, warehouse selection, reconciliation pass-through, and result immutability.
+3. Implement the scanner and idempotent browser wrapper with explicit barcode state marked before
+   standard row handlers, then register only Task 4 assets.
+4. Run Python, source-contract, and Node tests; commit, package, and independently review Task 4.
 
 ## Checkpoint maintenance
 
