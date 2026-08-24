@@ -1,8 +1,8 @@
 # Operational UOM Project State
 
 **Last updated:** 2026-08-25
-**Status:** Task 1 of 12 is complete and independently reviewed. The dedicated test site has the new child DocType and Item table field.
-**Resume here:** Continue the canonical SDD loop with Task 2 from base commit `d8ddc4a`.
+**Status:** Tasks 1–2 of 12 are complete and independently reviewed. The schema and central Operational UOM resolver are in place.
+**Resume here:** Continue the canonical SDD loop with Task 3 after the Task 2 checkpoint commit.
 
 This file is the active checkpoint for `stock_additional`. Read `AGENTS.md`, then `CLAUDE.md`, then
 this file before work starts. Git, installed source, executable tests, and site data override this
@@ -54,11 +54,15 @@ Batch selection, Stock Reconciliation, and app-owned stock balance reports.
   `Item-custom_warehouse_uoms` fixture, and the second exact fixture hook.
 - Fix round 1 complete: `d8ddc4a` strengthens the exact model, fixture, and controller import
   contracts. Independent scoped re-review passed both findings with no new breakage.
+- Task 2 complete: `a79baa2` adds scalar/bulk Operational UOM resolution, Item validation, error
+  contracts, and the exact validation hook target.
+- Task 2 fix round 1 complete: `42c2a1b` rejects missing UOM masters across scalar, bulk, and Item
+  validation paths. Independent scoped re-review passed with no new breakage.
 - Installed Frappe required two minimal additions omitted by the plan snippet: the conventional
   child controller module and `"doctype": "Custom Field"` on the new fixture record.
 - The plan-specific SDD ledger records the complete task/interface conflict table and all autonomous
   rulings at `.superpowers/sdd/2026-08-24-operational-uom/progress.md`.
-- Tasks 2–12 remain and must continue serially with a fresh implementer and independent review per
+- Tasks 3–12 remain and must continue serially with a fresh implementer and independent review per
   task.
 
 ## Verification evidence
@@ -88,6 +92,21 @@ Task 1 verification on `stock-fresh.localhost`:
   verification returned `fieldtype=Table`, `options=Item Warehouse UOM`, `istable=1`, and module
   `Stock Additional`.
 
+Task 2 verification on `stock-fresh.localhost`:
+
+- Initial RED runs failed on the missing resolver type, validation target, bulk resolver, and
+  compatibility exception before production implementation.
+- GREEN resolver suite passed 4 integration and 11 unspecified-category tests; Item validation
+  passed 4 integration and 10 unspecified-category tests.
+- Hook, shell-contract, and barcode regression modules passed.
+- Ten distinct Item/Warehouse pairs plus duplicates pass inside `assertQueryCount(4)` and match
+  scalar results exactly.
+- Direct database corruption tests prove scalar reads fresh state and missing UOM masters fail
+  closed for global defaults and unselected overrides.
+- Ruff check/format on Task 2 files, `git diff --check`, and `git show --check` passed. The full-repo
+  format check still reports the pre-existing Operational UOM plan Markdown, which Task 2 did not
+  modify.
+
 ## Open problems and decisions
 
 - The legacy hook text in `AGENTS.md` still describes one fixture; the approved Operational UOM
@@ -103,11 +122,11 @@ Task 1 verification on `stock-fresh.localhost`:
 
 ## Next actions
 
-1. Generate the Task 2 brief from base `d8ddc4a` and dispatch a fresh implementer.
-2. Implement the scalar resolver and Item validation through strict RED-GREEN-REFACTOR.
-3. Add the four-query bulk resolver, fresh-state tests, and scalar/bulk equality tests.
-4. Run the Task 2 focused modules, commit, package the full task range, and dispatch an independent
-   spec-and-quality reviewer.
+1. Commit this durable Task 2 checkpoint and generate the Task 3 brief from that base.
+2. Implement conversion, display, and count validation through strict RED-GREEN-REFACTOR, including
+   the six literal cross-language display vectors recorded in the ledger ruling.
+3. Implement permission-checked read-only GET APIs and run both Task 3 focused modules.
+4. Commit, package the full Task 3 range, and dispatch an independent spec-and-quality reviewer.
 
 ## Checkpoint maintenance
 
