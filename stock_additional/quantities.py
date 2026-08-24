@@ -32,7 +32,7 @@ def to_operational_qty(stock_qty: float, resolved: ResolvedOperationalUOM) -> fl
 
 
 def _quantity_precision() -> int:
-	return max(frappe.get_precision("Stock Entry Detail", "qty") or 0, 3)
+	return frappe.get_precision("Stock Entry Detail", "qty")
 
 
 def _format_number(value: float) -> str:
@@ -69,10 +69,11 @@ def format_operational_qty(stock_qty: float, resolved: ResolvedOperationalUOM) -
 	if stock_qty > 0:
 		factor = _factor(resolved)
 		full_units = math.floor(stock_qty / factor)
-		loose = flt(stock_qty - full_units * factor, _quantity_precision())
+		loose = stock_qty - full_units * factor
 		full_display = _format_stock_qty(full_units)
 		if loose > 0:
-			return f"{full_display} {resolved.uom} + {_format_stock_qty(loose)} {resolved.stock_uom} ({stock_display} {resolved.stock_uom})"
+			loose_display = _format_stock_qty(flt(loose, _quantity_precision()))
+			return f"{full_display} {resolved.uom} + {loose_display} {resolved.stock_uom} ({stock_display} {resolved.stock_uom})"
 		return f"{full_display} {resolved.uom} ({stock_display} {resolved.stock_uom})"
 
 	return f"{_format_operational_decimal(to_operational_qty(stock_qty, resolved))} {resolved.uom} ({stock_display} {resolved.stock_uom})"
@@ -87,6 +88,10 @@ def calculate_count_stock_qty(
 	factor = _factor(resolved)
 	if resolved.must_be_whole_number:
 		if operational_qty is not None:
+			raise frappe.ValidationError(
+				"Whole-number UOM counts require full units and loose stock quantity."
+			)
+		if full_units is None and loose_stock_qty is None:
 			raise frappe.ValidationError(
 				"Whole-number UOM counts require full units and loose stock quantity."
 			)

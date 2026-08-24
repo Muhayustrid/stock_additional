@@ -1,4 +1,6 @@
+import math
 import unittest
+from unittest.mock import patch
 
 import frappe
 
@@ -25,6 +27,11 @@ def resolved(
 	)
 
 
+def format_at_precision(stock_qty, resolution, precision=3):
+	with patch("stock_additional.quantities.frappe.get_precision", return_value=precision):
+		return format_operational_qty(stock_qty, resolution)
+
+
 class TestOperationalQuantities(unittest.TestCase):
 	def test_converts_operational_qty_to_stock_qty(self):
 		self.assertEqual(to_stock_qty(2, resolved()), 24)
@@ -33,27 +40,38 @@ class TestOperationalQuantities(unittest.TestCase):
 		self.assertEqual(to_operational_qty(25, resolved()), 25 / 12)
 
 	def test_formats_zero_whole_number_balance(self):
-		self.assertEqual(format_operational_qty(0, resolved()), "0 Pack (0 Pcs)")
+		self.assertEqual(format_at_precision(0, resolved()), "0 Pack (0 Pcs)")
 
 	def test_formats_positive_exact_multiple(self):
-		self.assertEqual(format_operational_qty(24, resolved()), "2 Pack (24 Pcs)")
+		self.assertEqual(format_at_precision(24, resolved()), "2 Pack (24 Pcs)")
 
 	def test_formats_positive_mixed_balance(self):
-		self.assertEqual(format_operational_qty(25, resolved()), "2 Pack + 1 Pcs (25 Pcs)")
+		self.assertEqual(format_at_precision(25, resolved()), "2 Pack + 1 Pcs (25 Pcs)")
 
 	def test_formats_fractional_uom_balance(self):
 		kilogram = resolved(uom="Kg", stock_uom="Gram", conversion_factor=1000, must_be_whole_number=False)
-		self.assertEqual(format_operational_qty(2500, kilogram), "2.500 Kg (2,500 Gram)")
+		self.assertEqual(format_at_precision(2500, kilogram), "2.500 Kg (2,500 Gram)")
 
 	def test_formats_negative_balance_as_decimal_operational_qty(self):
-		self.assertEqual(format_operational_qty(-25, resolved()), "-2.083 Pack (-25 Pcs)")
+		self.assertEqual(format_at_precision(-25, resolved()), "-2.083 Pack (-25 Pcs)")
 
 	def test_formats_stock_uom_equality(self):
 		pcs = resolved(uom="Pcs", stock_uom="Pcs", conversion_factor=1, must_be_whole_number=False)
-		self.assertEqual(format_operational_qty(25, pcs), "25 Pcs (25 Pcs)")
+		self.assertEqual(format_at_precision(25, pcs), "25 Pcs (25 Pcs)")
+
+	def test_honors_actual_field_precision(self):
+		kilogram = resolved(uom="Kg", stock_uom="Gram", conversion_factor=1000, must_be_whole_number=False)
+		self.assertEqual(format_at_precision(2500, kilogram, precision=2), "2.50 Kg (2,500 Gram)")
+
+	def test_preserves_positive_raw_remainder_before_formatting(self):
+		self.assertEqual(format_at_precision(12.0004, resolved()), "1 Pack + 0 Pcs (12 Pcs)")
 
 	def test_calculates_whole_number_count(self):
 		self.assertEqual(calculate_count_stock_qty(resolved(), full_units=2, loose_stock_qty=1), 25)
+
+	def test_rejects_missing_whole_number_count_inputs(self):
+		with self.assertRaises(frappe.ValidationError):
+			calculate_count_stock_qty(resolved())
 
 	def test_rejects_fractional_full_units(self):
 		with self.assertRaises(frappe.ValidationError):
@@ -71,11 +89,31 @@ class TestOperationalQuantities(unittest.TestCase):
 		with self.assertRaises(frappe.ValidationError):
 			calculate_count_stock_qty(resolved(), operational_qty=2)
 
+	def test_rejects_invalid_conversion_factors(self):
+		for conversion_factor in (0, -1, math.inf, math.nan):
+			with self.subTest(conversion_factor=conversion_factor), self.assertRaises(frappe.ValidationError):
+				to_stock_qty(2, resolved(conversion_factor=conversion_factor))
+
 	def test_uses_operational_input_for_fractional_uom(self):
 		kilogram = resolved(uom="Kg", stock_uom="Gram", conversion_factor=1000, must_be_whole_number=False)
 		self.assertEqual(calculate_count_stock_qty(kilogram, operational_qty=2.5), 2500)
+
+	def test_rejects_missing_fractional_operational_input(self):
+		kilogram = resolved(uom="Kg", stock_uom="Gram", conversion_factor=1000, must_be_whole_number=False)
+		with self.assertRaises(frappe.ValidationError):
+			calculate_count_stock_qty(kilogram)
 
 	def test_rejects_full_units_for_fractional_uom(self):
 		kilogram = resolved(uom="Kg", stock_uom="Gram", conversion_factor=1000, must_be_whole_number=False)
 		with self.assertRaises(frappe.ValidationError):
 			calculate_count_stock_qty(kilogram, full_units=2, loose_stock_qty=1)
+
+	def test_rejects_fractional_count_mixed_with_full_units(self):
+		kilogram = resolved(uom="Kg", stock_uom="Gram", conversion_factor=1000, must_be_whole_number=False)
+		with self.assertRaises(frappe.ValidationError):
+			calculate_count_stock_qty(kilogram, operational_qty=2, full_units=1)
+
+	def test_rejects_fractional_count_mixed_with_loose_quantity(self):
+		kilogram = resolved(uom="Kg", stock_uom="Gram", conversion_factor=1000, must_be_whole_number=False)
+		with self.assertRaises(frappe.ValidationError):
+			calculate_count_stock_qty(kilogram, operational_qty=2, loose_stock_qty=1)

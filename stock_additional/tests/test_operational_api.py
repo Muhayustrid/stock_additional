@@ -57,6 +57,11 @@ class TestOperationalAPI(unittest.TestCase):
 
 		self.assertEqual(result, {"stock_qty": 25, "display": "2 Pack + 1 Pcs (25 Pcs)"})
 
+	def test_get_operational_count_rejects_missing_count_inputs(self):
+		with patch("stock_additional.api._get_permission_checked_resolution", return_value=resolved()):
+			with self.assertRaises(frappe.ValidationError):
+				get_operational_count("ITEM-1", "Stores - C")
+
 	def test_methods_are_get_only_and_keep_public_signatures(self):
 		self.assertEqual(list(inspect.signature(get_operational_uom).parameters), ["item_code", "warehouse"])
 		self.assertEqual(
