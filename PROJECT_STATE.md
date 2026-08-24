@@ -1,8 +1,8 @@
 # Operational UOM Project State
 
 **Last updated:** 2026-08-25
-**Status:** Tasks 1–4 of 12 are complete and independently reviewed. Server and client scanner adapters are warehouse-aware and preserve core units/results.
-**Resume here:** Continue the canonical SDD loop with Task 5 after the Task 4 checkpoint commit.
+**Status:** Tasks 1–5 of 12 are complete and independently reviewed. Scanner and standard Desk transaction defaults preserve explicit choices and physical stock quantities.
+**Resume here:** Continue the canonical SDD loop with Task 6 after the Task 5 checkpoint commit.
 
 This file is the active checkpoint for `stock_additional`. Read `AGENTS.md`, then `CLAUDE.md`, then
 this file before work starts. Git, installed source, executable tests, and site data override this
@@ -64,11 +64,14 @@ Batch selection, Stock Reconciliation, and app-owned stock balance reports.
 - Task 4 complete: `2dc7f69` adds the warehouse-aware server/client scanner adapter and exact Task 4
   hooks. Fix `4a4dbca` isolates overlapping scan metadata and strengthens wrapper/selection tests.
   Independent scoped re-review passed.
+- Task 5 complete: `8b234e2` adds standard transaction defaults and controller wrappers. Fixes
+  `7ee198c` and `7a5cce7` close barcode/batch lifecycle races, stale resolver writes, scanner-order
+  assumptions, and rejection cleanup. Scoped re-review passed.
 - Installed Frappe required two minimal additions omitted by the plan snippet: the conventional
   child controller module and `"doctype": "Custom Field"` on the new fixture record.
 - The plan-specific SDD ledger records the complete task/interface conflict table and all autonomous
   rulings at `.superpowers/sdd/2026-08-24-operational-uom/progress.md`.
-- Tasks 5–12 remain and must continue serially with a fresh implementer and independent review per
+- Tasks 6–12 remain and must continue serially with a fresh implementer and independent review per
   task.
 
 ## Verification evidence
@@ -134,6 +137,17 @@ Task 4 verification on `stock-fresh.localhost`:
   that full module remain pre-existing RED and are not caused by Task 4 files.
 - Targeted Ruff, JS syntax checks, and `git diff --check` passed.
 
+Task 5 verification:
+
+- Node adapter suite passed 23/23; hooks passed 9, source contracts passed 3, and scanner regression
+  passed 20.
+- Tests cover all linked-source fields, selling/buying/stock warehouse rules, six display vectors,
+  physical stock preservation, early barcode intent, batch automatic state, reverse async resolver
+  completion, item changes, scanner rejection cleanup, and installed scanner call ordering.
+- Relevant barcode cross-app contracts pass; the same eight unrelated selling/POS source-contract
+  failures remain outside this task.
+- Marker keys for removed/saved rows remain a deferred minor in the SDD ledger for final review.
+
 ## Open problems and decisions
 
 - The legacy hook text in `AGENTS.md` still describes one fixture; the approved Operational UOM
@@ -149,12 +163,10 @@ Task 4 verification on `stock-fresh.localhost`:
 
 ## Next actions
 
-1. Commit this durable Task 4 checkpoint and generate the Task 5 brief from that base.
-2. Add RED Node tests for row eligibility, linked/manual/barcode precedence, warehouse rules,
-   marker transitions, display parity, and stock-quantity preservation.
-3. Implement the shared transaction resolver/default logic and post-core controller wrappers, then
-   update the 14 transaction hook entries in exact order.
-4. Run Node/source/hook tests; commit, package, and independently review Task 5.
+1. Commit this durable Task 5 checkpoint and generate the Task 6 brief.
+2. Add RED POS marker/finally tests and implement the minimal page/controller wrapper.
+3. Register only the exact Point of Sale page assets and pin installed POS lifecycle methods.
+4. Run Node/source/hook checks; commit, package, and independently review Task 6.
 
 ## Checkpoint maintenance
 
