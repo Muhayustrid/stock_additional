@@ -1,8 +1,8 @@
 # Operational UOM Project State
 
 **Last updated:** 2026-08-25
-**Status:** Design specification approved. Implementation planning is next.
-**Resume here:** Commit the approved design documents. Then write the implementation plan.
+**Status:** Design and implementation plan are complete. Implementation has not started.
+**Resume here:** Review the implementation plan, select an execution workflow, and start Task 1 after explicit authorization.
 
 This file is the active checkpoint for `stock_additional`. Read `AGENTS.md`, then `CLAUDE.md`, then
 this file before work starts. Git, installed source, executable tests, and site data override this
@@ -12,8 +12,8 @@ checkpoint.
 
 Add an Operational UOM layer without changing ERPNext source or stock-ledger units.
 
-The feature must support scanning, manual transaction input, Batch displays, Batch selection,
-Stock Reconciliation, and stock balance reports.
+The feature must support scanning, manual transaction input, ERPNext Point of Sale, Batch displays,
+Batch selection, Stock Reconciliation, and app-owned stock balance reports.
 
 ## Worktree
 
@@ -21,6 +21,7 @@ Stock Reconciliation, and stock balance reports.
 - Branch: `codex/operational-uom`
 - Path: `.worktrees/operational-uom`
 - Base commit: `6260e18` (`chore: ignore local worktrees`)
+- Approved design commit: `a53b862` (`docs: approve operational UOM design`)
 - Test site: `stock-fresh.localhost`
 
 ## Fixed invariants
@@ -30,36 +31,39 @@ Stock Reconciliation, and stock balance reports.
 - Operational UOM is an input and display unit. It never becomes a second stock balance.
 - A positive Item UOM conversion factor is mandatory when Operational UOM differs from Stock UOM.
 - Invalid configuration fails before a scan or transaction row changes.
-- Explicit user choices and UOM values from linked source documents take precedence over defaults.
+- Explicit user choices, Item Barcode UOM, and linked-document UOM values take precedence.
+- Serialized Items remain in Stock UOM.
 - ERPNext and Frappe source files remain unchanged.
 
 ## Accepted decisions
 
 - Extend `stock_additional`. Do not create another app.
 - Keep `Item.custom_default_uom_warehouse` as the global Default UOM.
-- Allow an optional Item and Warehouse override.
+- Add `Item Warehouse UOM` and `Item.custom_warehouse_uoms` for optional Warehouse overrides.
 - Resolve UOM in this order: Warehouse override, Item Default UOM, Stock UOM.
-- Use one server resolver and thin adapters for each supported interface.
-- Show both Operational Qty and Stock Qty where the user reviews a stock balance.
-- Add app-owned Operational Stock Balance and Operational Batch Balance reports.
+- Use one server resolver and thin interface adapters.
 - Keep standard ERPNext reports unchanged.
-- Use mixed display for positive whole-number UOM remainders, such as `2 Pack + 1 Pcs (25 Pcs)`.
+- Add Operational Stock Balance and Operational Batch Balance as app-owned reports.
+- Keep Stock Reconciliation `qty` and selector bundle entries in Stock UOM.
+- Use mixed display for positive whole-number UOM remainders.
+- Add no business-data migration patch.
 
 ## Current progress
 
-- Traced ERPNext Batch, Serial and Batch Bundle, Stock Ledger Entry, barcode, and UOM flows.
-- Confirmed that ERPNext stores Batch and ledger quantities in Stock UOM.
-- Confirmed that the existing scanner override already enriches Batch scans with the Item Default
-  UOM and conversion factor.
-- Confirmed that scanner context currently includes the parent warehouse and company, but not every
-  row-level warehouse case.
-- Selected the central resolver and adapter architecture.
-- Created the isolated worktree and branch.
-- Added the local checkpoint read and update contract to `AGENTS.md` and `CLAUDE.md`.
-- Wrote the Operational UOM design specification for user review.
-- Self-reviewed the specification and fixed serialized Item handling. Serialized scans and manual
-  rows remain in Stock UOM because one serial number represents one stock unit.
-- User approved the design specification and authorized its commit on 2026-08-25.
+- Traced installed ERPNext scanner, transaction controller, Point of Sale, Batch, selector, Stock
+  Reconciliation, Stock Balance, and Available Batch Report paths.
+- Confirmed Frappe runs new-style handlers before the parent controller and waits for server calls.
+- Selected per-form controller wrappers through `doctype_js` instead of core edits or independent
+  Client Scripts.
+- Confirmed worktree Python loads with `PYTHONPATH` inside the devcontainer.
+- Confirmed `doctype_js` and `page_js` load from the imported worktree package. Shared asset symlinks
+  do not need changes.
+- Wrote and self-reviewed `docs/superpowers/plans/2026-08-24-operational-uom.md`.
+- Split implementation into 12 test-first tasks with exact files, interfaces, commands, expected
+  RED and GREEN results, and commit boundaries.
+- Added explicit safety rules for Stock Reconciliation scans, fixture ordering, fresh resolver
+  reads, bounded report queries, permissions, backups, and rollback evidence.
+- The user authorized the implementation-plan commit on 2026-08-25.
 
 ## Verification evidence
 
@@ -70,26 +74,37 @@ Baseline on `stock-fresh.localhost` at base commit `6260e18`:
 - 22 unspecified-category tests passed.
 - Zero failures.
 
-The command ran inside devcontainer `frappe_docker_devcontainer-frappe-1` from
+The baseline ran inside `frappe_docker_devcontainer-frappe-1` from
 `/workspace/development/frappe-bench`.
+
+Plan verification on 2026-08-25:
+
+- Checked all 20 design sections against implementation tasks.
+- Checked the plan for prohibited placeholders.
+- Checked interface, function, field, report, and file-name consistency.
+- Ran staged `git diff --check` with no whitespace errors.
+- No implementation or mutating test ran during the documentation-only planning step.
 
 ## Open problems and decisions
 
-- The implementation plan must define how bench tests load Python and assets from the nested
-  worktree.
-- The implementation plan must split the broad UI surface into reviewable, test-first tasks.
+- Select Inline Execution or Subagent-Driven execution before implementation.
+- Subagent execution requires an explicit user choice. Do not dispatch subagents by default.
+- Task 1 adds schema and fixture metadata. Back up and migrate `stock-fresh.localhost` only after
+  separate explicit authorization.
+- Production or operator-site migrate, deploy, push, and business-data changes remain unauthorized.
 
 ## Next actions
 
-1. Commit the approved design specification and checkpoint contract.
-2. Use the Superpowers writing-plans workflow.
-3. Write `docs/superpowers/plans/2026-08-24-operational-uom.md`.
+1. Review the committed implementation plan.
+2. Select Inline Execution or Subagent-Driven execution.
+3. Authorize Task 1 implementation.
+4. Authorize the dedicated test-site backup and migrate before Task 1 model verification.
 
 ## Checkpoint maintenance
 
 - Update this file after meaningful progress, a decision, a verification result, a blocker, or a
   handoff.
 - Replace obsolete current-state text. Do not append an unlimited activity log.
-- When this file grows, summarize completed work. Keep active decisions, measured evidence, open
-  problems, recovery facts, and the next action.
+- When this file grows, summarize completed work. Keep decisions, evidence, open problems, recovery
+  facts, and the next action.
 - Never use this file alone as proof that work is complete.
