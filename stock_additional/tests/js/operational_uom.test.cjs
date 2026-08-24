@@ -1070,6 +1070,127 @@ test("concurrent identical barcode scans consume one explicit token per row", as
 	assert.equal(state.pendingExplicitItemCodes.has(data.item_code), false);
 });
 
+test("same-barcode scanner invocation ownership survives interleaved rejection", async () => {
+	let context;
+	let state;
+	let rowNumber = 0;
+	const rows = [];
+	const controls = [];
+	const explicitAfterItem = [];
+	const coreError = new Error("first scanner invocation failed");
+	const scannerClass = class BarcodeScanner {
+		constructor({ frm }) {
+			this.frm = frm;
+			this.items_table_name = "items";
+		}
+
+		update_table(data) {
+			const row = {
+				name: `ROW-INTERLEAVED-BARCODE-${++rowNumber}`,
+				doctype: "Sales Invoice Item",
+				__islocal: true,
+				item_code: null,
+				barcode: null,
+				uom: null,
+				qty: 1,
+				stock_qty: 1,
+				conversion_factor: 1,
+				warehouse: "Stores - C",
+			};
+			rows.push(row);
+			this.frm.doc.items.push(row);
+			return new Promise((resolve, reject) => {
+				controls.push({
+					setBarcode: () => this.set_barcode(row, data.barcode),
+					reject: () => reject(coreError),
+					succeed: () => {
+						Promise.resolve()
+							.then(() => this.set_item(row, data.item_code))
+							.then(() => {
+								explicitAfterItem.push(state.explicitRows.has(row.name));
+								return this.set_barcode_uom(row, data.uom);
+							})
+							.then(() => resolve(row), reject);
+					},
+				});
+			});
+		}
+
+		set_barcode(row, barcode) {
+			row.barcode = barcode;
+		}
+
+		set_item(row, itemCode) {
+			return context.frappe.model.set_value(row.doctype, row.name, { item_code: itemCode });
+		}
+
+		set_barcode_uom(row, uom) {
+			return context.frappe.model.set_value(row.doctype, row.name, { uom });
+		}
+	};
+	const frm = {
+		doc: { doctype: "Sales Invoice", items: [], set_warehouse: "Stores - C" },
+		cscript: {
+			item_code: () => undefined,
+			uom: () => undefined,
+		},
+	};
+	context = loadOperationalUOM({ scannerClass });
+	context.frappe.get_doc = (_doctype, name) => frm.doc.items.find((row) => row.name === name);
+	context.frappe.after_server_call = async () => {};
+	let resolverCalls = 0;
+	context.frappe.xcall = async () => {
+		resolverCalls += 1;
+		return resolved();
+	};
+	context.frappe.model = {
+		set_value: async (_doctype, name, values) => {
+			const row = frm.doc.items.find((candidate) => candidate.name === name);
+			Object.assign(row, values);
+			if (values.item_code) await frm.cscript.item_code(frm.doc, row.doctype, row.name);
+			if (values.uom) await frm.cscript.uom(frm.doc, row.doctype, row.name);
+		},
+	};
+	state = context.stock_additional.operational_uom;
+	state.install_transaction_adapter(frm);
+	state.install_scanner_adapter(frm);
+	const scanner = new context.erpnext.utils.BarcodeScanner({ frm });
+	const data = {
+		item_code: "ITEM-INTERLEAVED-BARCODE",
+		barcode: "BARCODE-INTERLEAVED-SAME",
+		uom: "Box",
+		conversion_factor: 12,
+	};
+
+	const failed = scanner.update_table(data);
+	const successful = scanner.update_table(data);
+	assert.equal(controls.length, 2);
+	controls[1].setBarcode();
+	controls[0].setBarcode();
+	controls[0].reject();
+	await assert.rejects(failed, (error) => error === coreError);
+	assert.equal(state.pendingExplicitItemCodes.get(data.item_code)?.length, 1);
+	assert.equal(state.consumePendingExplicitItemCode(rows[0]), undefined);
+	assert.equal(state.explicitRows.has(rows[0].name), false);
+
+	controls[1].succeed();
+	const successfulRow = await successful;
+	assert.equal(successfulRow, rows[1]);
+	assert.equal(explicitAfterItem[0], true);
+	assert.equal(state.explicitRows.has(successfulRow.name), true);
+	assert.equal(state.pendingExplicitItemCodes.has(data.item_code), false);
+	assert.equal(resolverCalls, 0);
+
+	const later = scanner.update_table(data);
+	controls[2].setBarcode();
+	controls[2].succeed();
+	const laterRow = await later;
+	assert.equal(explicitAfterItem[1], true);
+	assert.equal(state.explicitRows.has(laterRow.name), true);
+	assert.equal(state.pendingExplicitItemCodes.has(data.item_code), false);
+	assert.equal(resolverCalls, 0);
+});
+
 test("scanner row ownership keeps a same-item non-barcode scan automatic", async () => {
 	let context;
 	let rowNumber = 0;

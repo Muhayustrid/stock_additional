@@ -3,6 +3,7 @@ frappe.provide("stock_additional.operational_uom");
 (() => {
 	const state = globalThis.stock_additional.operational_uom;
 	const pendingScans = new WeakMap();
+	const invocationScans = new WeakMap();
 	const rowScans = new WeakMap();
 	const scannerAdapterMarker = Symbol.for("stock_additional.operational_uom.scanner_adapter");
 
@@ -47,15 +48,6 @@ frappe.provide("stock_additional.operational_uom");
 			) {
 				return data;
 			}
-		}
-	}
-
-	function pendingBarcodeScan(scanner, barcode) {
-		const scans = pendingScans.get(scanner);
-		if (!scans || !barcode) return;
-
-		for (const scan of scans) {
-			if (scan.data?.barcode === barcode && !scan.row) return scan;
 		}
 	}
 
@@ -164,25 +156,26 @@ frappe.provide("stock_additional.operational_uom");
 						? state.reservePendingExplicitItemCode?.(data.item_code)
 						: undefined,
 				};
-				let scans = pendingScans.get(this);
-				if (!scans) {
-					scans = new Set();
-					pendingScans.set(this, scans);
-				}
-				scans.add(scan);
+				const receiver = new Proxy(this, {});
+				invocationScans.set(receiver, scan);
+				pendingScans.set(receiver, new Set([scan]));
+				const cleanup = () => {
+					invocationScans.delete(receiver);
+					removePendingScan(receiver, scan);
+				};
 
 				let result;
 				try {
-					result = originalUpdateTable.apply(this, arguments);
+					result = originalUpdateTable.apply(receiver, arguments);
 				} catch (error) {
-					removePendingScan(this, scan);
+					cleanup();
 					throw error;
 				}
 
 				if (result && typeof result.finally === "function") {
-					return result.finally(() => removePendingScan(this, scan));
+					return result.finally(cleanup);
 				}
-				removePendingScan(this, scan);
+				cleanup();
 				return result;
 			};
 		}
@@ -190,14 +183,8 @@ frappe.provide("stock_additional.operational_uom");
 		const originalSetBarcode = prototype.set_barcode;
 		if (originalSetBarcode) {
 			prototype.set_barcode = function (row, barcode) {
-				const scans = pendingScans.get(this);
-				const pending =
-					(scans &&
-						isWeakKey(row) &&
-						[...scans].find(
-							(scan) => scan.row === row && scan.data?.barcode === barcode,
-						)) ||
-					pendingBarcodeScan(this, barcode);
+				const invocation = invocationScans.get(this);
+				const pending = invocation?.data?.barcode === barcode ? invocation : undefined;
 				const data = pending?.data;
 				if (isWeakKey(row)) {
 					rowScans.delete(row);
