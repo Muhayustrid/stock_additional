@@ -64,30 +64,85 @@ class TestStockHooks(IntegrationTestCase):
 		self.assertTrue(definition_path.is_file())
 		definition = json.loads(definition_path.read_text())
 
-		self.assertEqual(definition["istable"], 1)
-		self.assertEqual(definition["module"], "Stock Additional")
+		self.assertEqual(
+			{
+				key: definition[key]
+				for key in (
+					"doctype",
+					"name",
+					"module",
+					"istable",
+					"editable_grid",
+					"field_order",
+					"permissions",
+				)
+			},
+			{
+				"doctype": "DocType",
+				"name": "Item Warehouse UOM",
+				"module": "Stock Additional",
+				"istable": 1,
+				"editable_grid": 1,
+				"field_order": ["warehouse", "uom"],
+				"permissions": [],
+			},
+		)
 		self.assertEqual(
 			[
-				(field["fieldname"], field["fieldtype"], field["options"], field["reqd"])
+				{
+					key: field[key]
+					for key in ("fieldname", "fieldtype", "label", "options", "reqd", "in_list_view")
+				}
 				for field in definition["fields"]
 			],
-			[("warehouse", "Link", "Warehouse", 1), ("uom", "Link", "UOM", 1)],
+			[
+				{
+					"fieldname": "warehouse",
+					"fieldtype": "Link",
+					"label": "Warehouse",
+					"options": "Warehouse",
+					"reqd": 1,
+					"in_list_view": 1,
+				},
+				{
+					"fieldname": "uom",
+					"fieldtype": "Link",
+					"label": "Operational UOM",
+					"options": "UOM",
+					"reqd": 1,
+					"in_list_view": 1,
+				},
+			],
 		)
 
 	def test_item_warehouse_uom_controller_module_imports(self):
-		controller_path = (
-			Path(__file__).parents[1]
-			/ "stock_additional"
-			/ "doctype"
-			/ "item_warehouse_uom"
-			/ "item_warehouse_uom.py"
-		)
-		self.assertTrue(controller_path.is_file())
+		from frappe.model.document import Document
 
-	def test_custom_field_fixture_records_have_doctype(self):
+		controller = importlib.import_module(
+			"stock_additional.stock_additional.doctype.item_warehouse_uom.item_warehouse_uom"
+		)
+		self.assertTrue(hasattr(controller, "ItemWarehouseUOM"))
+		self.assertTrue(issubclass(controller.ItemWarehouseUOM, Document))
+
+	def test_exact_warehouse_uom_fixture_definition(self):
 		fixture_path = Path(__file__).parents[1] / "fixtures" / "custom_field.json"
 		records = json.loads(fixture_path.read_text())
-		self.assertEqual([record.get("doctype") for record in records], ["Custom Field", "Custom Field"])
+		self.assertEqual(
+			[record for record in records if record.get("name") == "Item-custom_warehouse_uoms"],
+			[
+				{
+					"doctype": "Custom Field",
+					"dt": "Item",
+					"fieldname": "custom_warehouse_uoms",
+					"fieldtype": "Table",
+					"insert_after": "custom_default_uom_warehouse",
+					"label": "Warehouse UOM Overrides",
+					"module": "Stock Additional",
+					"name": "Item-custom_warehouse_uoms",
+					"options": "Item Warehouse UOM",
+				}
+			],
+		)
 
 	def test_exactly_one_scanner_provider(self):
 		providers = frappe.get_hooks("override_whitelisted_methods").get(
