@@ -7,9 +7,12 @@ restate them.
 
 1. `AGENTS.md` in this repository — canonical rules for this app: ownership, the fail-closed barcode
    contract, hook shape, migration and preflight invariants, testing. It overrides skills.
-2. `../roti_ropi_pos/PROJECT_STATE.md` — current cross-app extraction state. Read it when resuming
-   project work, before touching code. Verify it against `git status` and executable tests; when it
-   conflicts with verified evidence, correct the file.
+2. This `CLAUDE.md` file — repository entry point and navigation rules.
+3. `PROJECT_STATE.md` — active goal, progress, evidence, open problems, and next action. Read it
+   before touching code. Verify it against Git and executable tests. Correct it when evidence
+   conflicts with the checkpoint.
+
+Read `../roti_ropi_pos/PROJECT_STATE.md` only when a task needs cross-app extraction history.
 
 Installed Frappe and ERPNext source, plus executable tests, are authoritative on framework behaviour.
 
@@ -37,3 +40,9 @@ reviewer roles.
 No completion claim without fresh command output and a review of the intended diff. Run targeted
 modules before broad suites, inside the devcontainer from the bench root, against the site the
 checkpoint names. Never run two suites concurrently against one site.
+
+## Progress updates
+
+Update `PROJECT_STATE.md` after meaningful progress, a decision, a verification result, a blocker,
+or a handoff. Replace obsolete status. Compress old progress when the file grows. Keep decisions,
+evidence, open problems, and the next action.

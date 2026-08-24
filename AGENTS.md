@@ -3,9 +3,13 @@
 Read this file before changing this repository. It applies to the entire `stock_additional` app and
 overrides skills. It records persistent policy and invariants, not progress.
 
-For the current state of the cross-app extraction project — active task, blockers, what is
-deliberately unfinished — read the checkpoint instead:
-`../roti_ropi_pos/PROJECT_STATE.md`.
+At the start of each task, read these files in order:
+
+1. `AGENTS.md` for repository policy and invariants.
+2. `CLAUDE.md` for the repository entry point.
+3. `PROJECT_STATE.md` for the active goal, progress, evidence, open problems, and next action.
+
+Read `../roti_ropi_pos/PROJECT_STATE.md` only when the task needs cross-app extraction history.
 
 ## Canonical authorities
 
@@ -209,18 +213,19 @@ CodeGraph output alone — read installed Frappe and ERPNext source for that.
 
 ## Session state and continuity
 
-`../roti_ropi_pos/PROJECT_STATE.md` is the canonical checkpoint for the whole extraction project.
-When resuming that project:
+`PROJECT_STATE.md` is the canonical checkpoint for active work in this repository. Every agent must:
 
-1. Read the checkpoint.
-2. Verify it against `git status`, the current branch and diff, and executable tests.
-3. Continue from its "Resume here" section.
-4. Do not repeat investigation it already records.
-5. Update it at meaningful task, phase, or session-handoff boundaries — replacing obsolete
-   current-state text rather than appending. Trivial edits need no update.
+1. Read it after `AGENTS.md` and `CLAUDE.md`.
+2. Verify it against Git, source, and executable tests.
+3. Continue from its next action without repeating completed investigation.
+4. Update it after meaningful progress, a decision, a verification result, a blocker, or a handoff.
+5. Record the current goal, completed work, evidence, open problems, and next action.
+6. Replace obsolete status instead of appending an unbounded history.
+7. Compress old progress when the file grows. Keep decisions, evidence, blockers, and recovery facts.
 
-Git, tests, and the live site override the checkpoint. When it conflicts with verified evidence,
-correct the file. This `AGENTS.md` is not a task ledger and must not accumulate progress notes.
+Git, tests, and the live site override every checkpoint. Correct `PROJECT_STATE.md` when verified
+evidence conflicts with it. Use `../roti_ropi_pos/PROJECT_STATE.md` as the historical checkpoint for
+the completed extraction project. This `AGENTS.md` must not accumulate progress notes.
 
 ## Skills and workflow
 
@@ -294,4 +299,3 @@ warranted:
   repository;
 - pick the lightest workflow that fits the task;
 - require concise findings back — conclusions and file references, not raw source or log dumps.
-
