@@ -432,6 +432,220 @@ test("warehouse resolution errors do not set row values", async () => {
 	);
 });
 
+test("barcode intent is explicit before scanner set_item triggers item_code", async () => {
+	let resolverCalls = 0;
+	let row;
+	let context;
+	const scannerClass = class BarcodeScanner {
+		constructor({ frm }) {
+			this.frm = frm;
+			this.items_table_name = "items";
+		}
+
+		update_table(data) {
+			row = {
+				name: "ROW-BARCODE-LIFECYCLE",
+				doctype: "Sales Invoice Item",
+				__islocal: true,
+				item_code: null,
+				uom: null,
+				qty: 1,
+				stock_qty: 1,
+				conversion_factor: 1,
+				warehouse: "Stores - C",
+			};
+			this.frm.doc.items = [row];
+			this.set_barcode(row, data.barcode);
+			return this.set_item(row, data.item_code).then(() => this.set_barcode_uom(row, data.uom).then(() => row));
+		}
+
+		set_barcode(row, barcode) {
+			row.barcode = barcode;
+			return Promise.resolve();
+		}
+
+		set_item(row, itemCode) {
+			return context.frappe.model.set_value(row.doctype, row.name, { item_code: itemCode });
+		}
+
+		set_barcode_uom(row, uom) {
+			return context.frappe.model.set_value(row.doctype, row.name, { uom });
+		}
+	};
+	context = loadOperationalUOM({ scannerClass });
+	const frm = { doc: { doctype: "Sales Invoice", items: [], set_warehouse: "Stores - C" }, cscript: {} };
+	context.frappe.get_doc = (_doctype, name) => frm.doc.items.find((candidate) => candidate.name === name);
+	context.frappe.after_server_call = async () => {};
+	context.frappe.xcall = async () => {
+		resolverCalls += 1;
+		throw new Error("barcode UOM must not resolve");
+	};
+	context.frappe.model = {
+		set_value: async (_doctype, _name, values) => {
+			Object.assign(row, values);
+			if (values.item_code) await frm.cscript.item_code(frm.doc, row.doctype, row.name);
+			if (values.uom) await frm.cscript.uom(frm.doc, row.doctype, row.name);
+		},
+	};
+	frm.cscript.item_code = () => undefined;
+	frm.cscript.uom = () => undefined;
+	const state = context.stock_additional.operational_uom;
+	state.install_transaction_adapter(frm);
+	state.install_scanner_adapter(frm);
+	const scanner = new context.erpnext.utils.BarcodeScanner({ frm });
+
+	await assert.doesNotReject(
+		scanner.update_table({ item_code: "ITEM-1", barcode: "ITEM-BARCODE", uom: "Box" }),
+	);
+	assert.equal(resolverCalls, 0);
+	assert.equal(row.uom, "Box");
+	assert.equal(state.explicitRows.has(row.name), true);
+});
+
+test("stale warehouse responses cannot overwrite the latest row request", async () => {
+	const context = loadOperationalUOM();
+	const pending = [];
+	const setValues = [];
+	const row = {
+		name: "ROW-WAREHOUSE-RACE",
+		doctype: "Sales Invoice Item",
+		__islocal: true,
+		item_code: "ITEM-1",
+		warehouse: "Pack - C",
+		uom: "Pack",
+		conversion_factor: 12,
+		qty: 4,
+		stock_qty: 48,
+	};
+	const frm = { doc: { doctype: "Sales Invoice", items: [row] } };
+	context.frappe.xcall = (_method, args) =>
+		new Promise((resolve) => pending.push({ args, resolve }));
+	context.frappe.model = {
+		set_value: async (_doctype, _name, values) => {
+			setValues.push(values);
+			Object.assign(row, values);
+		},
+	};
+	const state = context.stock_additional.operational_uom;
+	state.markAutomatic(row);
+
+	const first = state.handleWarehouseChange(frm, row);
+	row.warehouse = "Box - C";
+	const second = state.handleWarehouseChange(frm, row);
+	assert.equal(pending.length, 2);
+
+	pending[1].resolve(resolved({ item_code: "ITEM-1", warehouse: "Box - C", uom: "Box", conversion_factor: 24 }));
+	await second;
+	assert.deepEqual(JSON.parse(JSON.stringify(setValues)), [
+		{ uom: "Box", conversion_factor: 24, qty: 2 },
+	]);
+
+	pending[0].resolve(resolved({ item_code: "ITEM-1", warehouse: "Pack - C", uom: "Pack", conversion_factor: 12 }));
+	await first;
+	assert.deepEqual(JSON.parse(JSON.stringify(setValues)), [
+		{ uom: "Box", conversion_factor: 24, qty: 2 },
+	]);
+	assert.equal(row.warehouse, "Box - C");
+	assert.equal(row.stock_qty, 48);
+});
+
+test("an item change invalidates an in-flight default response", async () => {
+	const context = loadOperationalUOM();
+	const pending = [];
+	const setValues = [];
+	const row = {
+		name: "ROW-ITEM-RACE",
+		doctype: "Sales Invoice Item",
+		__islocal: true,
+		item_code: "ITEM-1",
+		warehouse: "Stores - C",
+		qty: 1,
+		stock_qty: 1,
+		conversion_factor: 1,
+	};
+	const frm = { doc: { doctype: "Sales Invoice", items: [row] } };
+	context.frappe.xcall = (_method, args) =>
+		new Promise((resolve) => pending.push({ args, resolve }));
+	context.frappe.model = {
+		set_value: async (_doctype, _name, values) => {
+			setValues.push(values);
+			Object.assign(row, values);
+		},
+	};
+	const state = context.stock_additional.operational_uom;
+	const request = state.applyDefault(frm, row);
+	assert.deepEqual(JSON.parse(JSON.stringify(pending[0].args)), {
+		item_code: "ITEM-1",
+		warehouse: "Stores - C",
+	});
+	row.item_code = "ITEM-2";
+	pending[0].resolve(resolved({ item_code: "ITEM-1" }));
+	await request;
+	assert.deepEqual(JSON.parse(JSON.stringify(setValues)), []);
+	assert.equal(state.automaticRows.has(row.name), false);
+});
+
+test("batch scanner UOM set_value stays automatic through the wrapped uom event", async () => {
+	let context;
+	const scannerClass = class BarcodeScanner {
+		constructor({ frm }) {
+			this.frm = frm;
+		}
+
+		set_batch_no(row, batchNo) {
+			return context.frappe.model.set_value(row.doctype, row.name, { batch_no: batchNo });
+		}
+
+		set_barcode_uom(row, uom) {
+			return context.frappe.model.set_value(row.doctype, row.name, { uom });
+		}
+	};
+	context = loadOperationalUOM({ scannerClass });
+	const row = {
+		name: "ROW-BATCH-LIFECYCLE",
+		doctype: "Sales Invoice Item",
+		__islocal: true,
+		item_code: "ITEM-1",
+		warehouse: "Pack - C",
+		batch_no: null,
+		uom: null,
+		qty: 4,
+		stock_qty: 48,
+		conversion_factor: 12,
+	};
+	const frm = { doc: { doctype: "Sales Invoice", items: [row] }, cscript: {} };
+	context.frappe.get_doc = (_doctype, name) => frm.doc.items.find((candidate) => candidate.name === name);
+	context.frappe.after_server_call = async () => {};
+	context.frappe.model = {
+		set_value: async (_doctype, _name, values) => {
+			Object.assign(row, values);
+			if (values.uom) await frm.cscript.uom(frm.doc, row.doctype, row.name);
+		},
+	};
+	frm.cscript.uom = () => undefined;
+	const state = context.stock_additional.operational_uom;
+	state.install_transaction_adapter(frm);
+	state.install_scanner_adapter(frm);
+	const scanner = new context.erpnext.utils.BarcodeScanner({ frm });
+
+	await scanner.set_batch_no(row, "BATCH-1");
+	await scanner.set_barcode_uom(row, "Pack");
+	assert.equal(state.automaticRows.has(row.name), true);
+	assert.equal(state.explicitRows.has(row.name), false);
+
+	const setValues = [];
+	context.frappe.xcall = async () => resolved({ uom: "Box", conversion_factor: 24 });
+	context.frappe.model.set_value = async (_doctype, _name, values) => {
+		setValues.push(values);
+		Object.assign(row, values);
+	};
+	row.warehouse = "Box - C";
+	await state.handleWarehouseChange(frm, row);
+	assert.deepEqual(JSON.parse(JSON.stringify(setValues)), [
+		{ uom: "Box", conversion_factor: 24, qty: 2 },
+	]);
+});
+
 test("scanner context prefers last scanned, row, then parent warehouse", () => {
 	const context = loadOperationalUOM({
 		scannerClass: class BarcodeScanner {},

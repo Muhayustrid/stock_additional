@@ -34,6 +34,15 @@ frappe.provide("stock_additional.operational_uom");
 		}
 	}
 
+	function pendingBarcodeScan(scanner, barcode) {
+		const scans = pendingScans.get(scanner);
+		if (!scans || !barcode) return;
+
+		for (const scan of scans) {
+			if (scan.data?.barcode === barcode) return scan.data;
+		}
+	}
+
 	function rowScan(row) {
 		if (!isWeakKey(row)) return;
 		if (row.barcode) return { barcode: row.barcode };
@@ -159,8 +168,10 @@ frappe.provide("stock_additional.operational_uom");
 		const originalSetBarcode = prototype.set_barcode;
 		if (originalSetBarcode) {
 			prototype.set_barcode = function (row, barcode) {
+				const data = pendingBarcodeScan(this, barcode);
 				if (isWeakKey(row)) rowScans.delete(row);
 				if (barcode) rememberRowScan(row, { barcode });
+				if (data?.uom) state.markExplicit(row);
 				return originalSetBarcode.apply(this, arguments);
 			};
 		}
@@ -182,19 +193,25 @@ frappe.provide("stock_additional.operational_uom");
 				} else if (uom && data?.batch_no) {
 					state.markAutomatic(row);
 				}
+				const applying = Boolean(row?.name && uom && data);
+				if (applying) state.applyingRows.set(row.name, true);
+				const cleanup = () => {
+					if (applying) state.applyingRows.delete(row.name);
+					rowScans.delete(row);
+				};
 
 				let result;
 				try {
 					result = originalSetBarcodeUOM.apply(this, arguments);
 				} catch (error) {
-					if (isWeakKey(row)) rowScans.delete(row);
+					cleanup();
 					throw error;
 				}
 
 				if (result && typeof result.finally === "function") {
-					return result.finally(() => rowScans.delete(row));
+					return result.finally(cleanup);
 				}
-				if (isWeakKey(row)) rowScans.delete(row);
+				cleanup();
 				return result;
 			};
 		}

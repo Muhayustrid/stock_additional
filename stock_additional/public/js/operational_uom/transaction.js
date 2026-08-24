@@ -29,6 +29,7 @@ frappe.provide("stock_additional.operational_uom");
 	state.automaticRows ??= new Map();
 	state.explicitRows ??= new Map();
 	state.applyingRows ??= new Map();
+	state.requestVersions ??= new Map();
 	state.pendingExplicitItemCodes ??= new Set();
 
 	function finite(value) {
@@ -93,16 +94,38 @@ frappe.provide("stock_additional.operational_uom");
 		return qty * (factor !== null && factor > 0 ? factor : 1);
 	}
 
+	function requestSnapshot(frm, row) {
+		const snapshot = {
+			item_code: row.item_code,
+			warehouse: rowWarehouse(row, frm),
+			version: 0,
+		};
+		if (row.name) {
+			snapshot.version = (state.requestVersions.get(row.name) || 0) + 1;
+			state.requestVersions.set(row.name, snapshot.version);
+		}
+		return snapshot;
+	}
+
+	function requestIsCurrent(frm, row, snapshot) {
+		return (
+			(!row.name || state.requestVersions.get(row.name) === snapshot.version) &&
+			row.item_code === snapshot.item_code &&
+			rowWarehouse(row, frm) === snapshot.warehouse
+		);
+	}
+
 	function resolutionResult(result) {
 		return result?.uom ? result : result?.message || result;
 	}
 
 	async function resolve(frm, row) {
+		const snapshot = requestSnapshot(frm, row);
 		const result = await frappe.xcall("stock_additional.api.get_operational_uom", {
-			item_code: row.item_code,
-			warehouse: rowWarehouse(row, frm),
+			item_code: snapshot.item_code,
+			warehouse: snapshot.warehouse,
 		});
-		return resolutionResult(result);
+		return { ...snapshot, resolved: resolutionResult(result) };
 	}
 
 	async function setOperationalValues(frm, row, resolved, preserved) {
@@ -127,17 +150,29 @@ frappe.provide("stock_additional.operational_uom");
 
 	async function applyDefault(frm, row, preserved) {
 		if (!shouldApply(row) || state.explicitRows.has(row?.name)) return;
-		const resolved = await resolve(frm, row);
-		if (!shouldApply(row) || state.explicitRows.has(row?.name)) return;
-		return setOperationalValues(frm, row, resolved, preserved);
+		const request = await resolve(frm, row);
+		if (
+			!requestIsCurrent(frm, row, request) ||
+			!shouldApply(row) ||
+			state.explicitRows.has(row?.name)
+		) {
+			return;
+		}
+		return setOperationalValues(frm, row, request.resolved, preserved);
 	}
 
 	async function handleWarehouseChange(frm, row, preserved) {
 		if (!row?.name || !state.automaticRows.has(row.name) || !row.item_code) return;
 		const physicalQty = currentStockQty(row, frm, preserved);
-		const resolved = await resolve(frm, row);
-		if (!state.automaticRows.has(row.name) || !shouldApply(row)) return;
-		return setOperationalValues(frm, row, resolved, physicalQty);
+		const request = await resolve(frm, row);
+		if (
+			!requestIsCurrent(frm, row, request) ||
+			!state.automaticRows.has(row.name) ||
+			!shouldApply(row)
+		) {
+			return;
+		}
+		return setOperationalValues(frm, row, request.resolved, physicalQty);
 	}
 
 	function precision() {
