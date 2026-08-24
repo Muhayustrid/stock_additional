@@ -6,6 +6,38 @@ from frappe.tests import IntegrationTestCase
 
 
 class TestERPNextSourceContracts(IntegrationTestCase):
+	def test_batch_adapters_pin_core_sources(self):
+		batch_js = Path(erpnext.__file__).parent / "stock/doctype/batch/batch.js"
+		batch_js_text = batch_js.read_text()
+		for source in (
+			'frappe.ui.form.on("Batch"',
+			"make_dashboard: (frm) =>",
+			'frm.trigger("make_dashboard")',
+			'const section = frm.dashboard.add_section("", __("Stock Levels"));',
+			'rows.find(".btn-move")',
+			'rows.find(".btn-split")',
+			"frappe.call({",
+			'method: "erpnext.stock.doctype.batch.batch.get_batch_qty"',
+		):
+			self.assertIn(source, batch_js_text)
+
+		batch_py = Path(erpnext.__file__).parent / "stock/doctype/batch/batch.py"
+		batch_py_text = batch_py.read_text()
+		get_batch_qty_start = batch_py_text.index("def get_batch_qty(")
+		get_batch_qty = batch_py_text[
+			get_batch_qty_start : batch_py_text.index("\ndef get_batches_by_oldest", get_batch_qty_start)
+		]
+		for parameter in (
+			"batch_no=None",
+			"warehouse=None",
+			"item_code=None",
+			"consider_negative_batches=False",
+			"ignore_reserved_stock=False",
+		):
+			self.assertIn(parameter, get_batch_qty)
+		self.assertIn("if not (batch_no and warehouse):", get_batch_qty)
+		self.assertIn("return batches", get_batch_qty)
+
 	def test_barcode_scanner_methods_keep_adapter_contract(self):
 		source = Path(erpnext.__file__).parent / "public/js/utils/barcode_scanner.js"
 		text = source.read_text()

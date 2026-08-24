@@ -33,6 +33,10 @@ POS_ASSETS = [
 	"public/js/operational_uom/core.js",
 	"public/js/operational_uom/point_of_sale.js",
 ]
+BATCH_ASSETS = [
+	"public/js/operational_uom/core.js",
+	"public/js/operational_uom/batch.js",
+]
 
 
 class TestStockHooks(IntegrationTestCase):
@@ -181,18 +185,25 @@ class TestStockHooks(IntegrationTestCase):
 		hooks = importlib.import_module("stock_additional.hooks")
 		self.assertEqual(hooks.TRANSACTION_DOCTYPES, TRANSACTION_DOCTYPES)
 		self.assertEqual(hooks.TRANSACTION_ASSETS, TRANSACTION_ASSETS)
+		expected = {doctype: TRANSACTION_ASSETS for doctype in TRANSACTION_DOCTYPES}
+		expected["Batch"] = BATCH_ASSETS
 		self.assertEqual(
 			hooks.doctype_js,
-			{doctype: TRANSACTION_ASSETS for doctype in TRANSACTION_DOCTYPES},
+			expected,
 		)
-		self.assertEqual(set(hooks.doctype_js), set(TRANSACTION_DOCTYPES))
+		self.assertEqual(set(hooks.doctype_js), set(TRANSACTION_DOCTYPES) | {"Batch"})
 		for asset in TRANSACTION_ASSETS:
 			self.assertTrue((Path(__file__).parents[1] / asset).is_file(), asset)
 
 	def test_transaction_assets_do_not_register_later_adapters(self):
 		hooks = importlib.import_module("stock_additional.hooks")
-		self.assertNotIn("Batch", hooks.doctype_js)
 		self.assertNotIn("Stock Reconciliation", hooks.doctype_js)
+
+	def test_batch_assets_have_exact_shape(self):
+		hooks = importlib.import_module("stock_additional.hooks")
+		self.assertEqual(hooks.doctype_js["Batch"], BATCH_ASSETS)
+		for asset in BATCH_ASSETS:
+			self.assertTrue((Path(__file__).parents[1] / asset).is_file(), asset)
 
 	def test_point_of_sale_page_assets_have_exact_shape(self):
 		hooks = importlib.import_module("stock_additional.hooks")

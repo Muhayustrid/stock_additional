@@ -56,6 +56,10 @@ TRANSACTION_ASSETS = [
 ]
 
 doctype_js = {doctype: TRANSACTION_ASSETS for doctype in TRANSACTION_DOCTYPES}
+doctype_js["Batch"] = [
+	"public/js/operational_uom/core.js",
+	"public/js/operational_uom/batch.js",
+]
 
 page_js = {
 	"point-of-sale": [
