@@ -155,7 +155,10 @@ class TestResolveOperationalUOM(unittest.TestCase):
 	def test_scalar_resolver_reads_item_by_code(self):
 		with patch("stock_additional.uom.frappe.get_doc") as get_doc:
 			get_doc.return_value = item_doc(custom_uom="Pcs")
-			with patch("stock_additional.uom.frappe.db.get_value", return_value=0):
+			with patch(
+				"stock_additional.uom.frappe.get_all",
+				return_value=[{"name": "Pcs", "must_be_whole_number": 0}],
+			):
 				resolved = resolve_operational_uom("ITEM-1", "Stores - C")
 
 		get_doc.assert_called_once_with("Item", "ITEM-1")
@@ -168,6 +171,7 @@ class TestBulkResolveOperationalUOM(IntegrationTestCase):
 		super().setUp()
 		stock_uom = fixtures.base_uom()
 		custom_uom = fixtures.custom_uom()
+		self.override_uom = fixtures.ensure_uom("_Test SA Warehouse UOM")
 		self.warehouse = fixtures.warehouse()
 		self.item_code = f"TEST-BULK-UOM-{frappe.generate_hash(length=10)}"
 		item = frappe.get_doc(
@@ -178,8 +182,11 @@ class TestBulkResolveOperationalUOM(IntegrationTestCase):
 				"item_group": fixtures.item_group(),
 				"stock_uom": stock_uom,
 				"custom_default_uom_warehouse": custom_uom,
-				"uoms": [{"uom": custom_uom, "conversion_factor": 12}],
-				"custom_warehouse_uoms": [{"warehouse": self.warehouse, "uom": custom_uom}],
+				"uoms": [
+					{"uom": custom_uom, "conversion_factor": 12},
+					{"uom": self.override_uom, "conversion_factor": 24},
+				],
+				"custom_warehouse_uoms": [{"warehouse": self.warehouse, "uom": self.override_uom}],
 			}
 		)
 		item.insert(ignore_permissions=True)
@@ -209,3 +216,48 @@ class TestBulkResolveOperationalUOM(IntegrationTestCase):
 
 		with self.assertRaises(InvalidCustomUOMError):
 			resolve_operational_uom(self.item_code, "Stores - C")
+
+	def test_scalar_rejects_missing_global_uom_master_after_direct_corruption(self):
+		missing_uom = f"_Test SA Missing UOM {frappe.generate_hash(length=8)}"
+		conversion_row = frappe.db.get_value(
+			"UOM Conversion Detail",
+			{"parent": self.item_code, "parenttype": "Item", "uom": fixtures.custom_uom()},
+			"name",
+		)
+		frappe.db.set_value(
+			"Item", self.item_code, "custom_default_uom_warehouse", missing_uom, update_modified=False
+		)
+		frappe.db.set_value(
+			"UOM Conversion Detail", conversion_row, "uom", missing_uom, update_modified=False
+		)
+		frappe.db.set_value(
+			"UOM Conversion Detail", conversion_row, "conversion_factor", 12, update_modified=False
+		)
+
+		with self.assertRaises(InvalidCustomUOMError):
+			resolve_operational_uom(self.item_code, "Stores - C")
+
+	def test_bulk_rejects_missing_unselected_override_uom_master_with_four_queries(self):
+		missing_uom = f"_Test SA Missing Override UOM {frappe.generate_hash(length=8)}"
+		override_row = frappe.db.get_value(
+			"Item Warehouse UOM", {"parent": self.item_code, "warehouse": self.warehouse}, "name"
+		)
+		conversion_row = frappe.db.get_value(
+			"UOM Conversion Detail",
+			{"parent": self.item_code, "parenttype": "Item", "uom": self.override_uom},
+			"name",
+		)
+		frappe.db.set_value("Item Warehouse UOM", override_row, "uom", missing_uom, update_modified=False)
+		frappe.db.set_value(
+			"UOM Conversion Detail", conversion_row, "uom", missing_uom, update_modified=False
+		)
+		frappe.db.set_value(
+			"UOM Conversion Detail", conversion_row, "conversion_factor", 12, update_modified=False
+		)
+		frappe.db.get_table_columns("Item")
+		frappe.db.get_table_columns("Item Warehouse UOM")
+		frappe.db.get_table_columns("UOM Conversion Detail")
+		frappe.db.get_table_columns("UOM")
+
+		with self.assertQueryCount(4), self.assertRaises(InvalidCustomUOMError):
+			resolve_operational_uoms([(self.item_code, "Stores - elsewhere")])

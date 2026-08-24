@@ -11,6 +11,11 @@ class InvalidCustomUOMError(frappe.ValidationError):
 			message = f"Item {item_code}: Warehouse {warehouse} has duplicate Operational UOM overrides."
 		elif reason == "missing_warehouse":
 			message = f"Item {item_code}: An Operational UOM override requires a Warehouse."
+		elif reason == "missing_uom":
+			if warehouse:
+				message = f"Item {item_code}: Warehouse {warehouse} UOM {uom} does not exist."
+			else:
+				message = f"Item {item_code}: Default UOM {uom} does not exist."
 		elif warehouse:
 			message = (
 				f"Item {item_code}: Warehouse {warehouse} UOM {uom} requires a positive "
