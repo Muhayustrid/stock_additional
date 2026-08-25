@@ -8,6 +8,20 @@ from stock_additional.tests import fixtures
 
 BAKERY_SCANNER = "bakery_manufacturing.overrides.barcode_scanner.custom_scan_barcode"
 STOCK_SCANNER = "stock_additional.overrides.barcode_scanner.custom_scan_barcode"
+DEFAULT_CUSTOM_FIELD = "Item-custom_default_uom_warehouse"
+WAREHOUSE_CUSTOM_FIELD = "Item-custom_warehouse_uoms"
+
+
+def _clean_field_report(name):
+	return {
+		"ok": True,
+		"name": name,
+		"database_checked": True,
+		"database_exists": True,
+		"mismatches": {},
+		"fixture_mismatches": {},
+		"fixture_owners": ["stock_additional"],
+	}
 
 
 class TestStockPreflightAssertClean(IntegrationTestCase):
@@ -15,12 +29,9 @@ class TestStockPreflightAssertClean(IntegrationTestCase):
 		return {
 			"phase": phase,
 			"custom_uom_items": {"ok": True, "invalid": []},
-			"custom_field": {
-				"ok": True,
-				"name": "Item-custom_default_uom_warehouse",
-				"database_exists": True,
-				"mismatches": {},
-				"fixture_owners": ["stock_additional"],
+			"custom_fields": {
+				DEFAULT_CUSTOM_FIELD: _clean_field_report(DEFAULT_CUSTOM_FIELD),
+				WAREHOUSE_CUSTOM_FIELD: _clean_field_report(WAREHOUSE_CUSTOM_FIELD),
 			},
 			"scanner_hook": {
 				"ok": True,
@@ -60,8 +71,36 @@ class TestStockPreflightAssertClean(IntegrationTestCase):
 
 	def test_fixture_definition_mismatch_blocks_cutover(self):
 		report = self._clean_report()
-		report["custom_field"]["ok"] = False
-		report["custom_field"]["mismatches"] = {"module": [None, "Stock Additional"]}
+		report["custom_fields"][DEFAULT_CUSTOM_FIELD]["ok"] = False
+		report["custom_fields"][DEFAULT_CUSTOM_FIELD]["mismatches"] = {"module": [None, "Stock Additional"]}
+		with self.assertRaises(frappe.ValidationError):
+			preflight.assert_clean(report, phase="final")
+
+	def test_missing_warehouse_field_blocks_cutover(self):
+		report = self._clean_report()
+		field = report["custom_fields"][WAREHOUSE_CUSTOM_FIELD]
+		field["ok"] = False
+		field["database_exists"] = False
+		field["mismatches"] = {"name": [None, WAREHOUSE_CUSTOM_FIELD]}
+
+		with self.assertRaises(frappe.ValidationError):
+			preflight.assert_clean(report, phase="final")
+
+	def test_wrong_warehouse_field_options_blocks_cutover(self):
+		report = self._clean_report()
+		field = report["custom_fields"][WAREHOUSE_CUSTOM_FIELD]
+		field["ok"] = False
+		field["mismatches"] = {"options": ["Other Child", "Item Warehouse UOM"]}
+
+		with self.assertRaises(frappe.ValidationError):
+			preflight.assert_clean(report, phase="final")
+
+	def test_duplicate_warehouse_field_owner_blocks_cutover(self):
+		report = self._clean_report()
+		field = report["custom_fields"][WAREHOUSE_CUSTOM_FIELD]
+		field["ok"] = False
+		field["fixture_owners"] = ["other_app", "stock_additional"]
+
 		with self.assertRaises(frappe.ValidationError):
 			preflight.assert_clean(report, phase="final")
 
@@ -81,8 +120,8 @@ class TestStockPreflightAssertClean(IntegrationTestCase):
 
 	def test_wrong_fixture_owner_blocks_cutover(self):
 		report = self._clean_report()
-		report["custom_field"]["ok"] = False
-		report["custom_field"]["fixture_owners"] = ["bakery_manufacturing"]
+		report["custom_fields"][DEFAULT_CUSTOM_FIELD]["ok"] = False
+		report["custom_fields"][DEFAULT_CUSTOM_FIELD]["fixture_owners"] = ["bakery_manufacturing"]
 		with self.assertRaises(frappe.ValidationError):
 			preflight.assert_clean(report, phase="final")
 
@@ -130,7 +169,7 @@ class TestFixtureOwnerCollection(IntegrationTestCase):
 		get_hooks.side_effect = lambda app_name=None, **kwargs: {"fixtures": declarations[app_name]}
 
 		self.assertEqual(
-			preflight._collect_fixture_owners(),
+			preflight._collect_fixture_owners(DEFAULT_CUSTOM_FIELD),
 			["bare", "duplicate", "target", "unfiltered"],
 		)
 
@@ -153,7 +192,9 @@ class TestFixtureOwnerCollection(IntegrationTestCase):
 		}
 		get_hooks.side_effect = lambda app_name=None, **kwargs: {"fixtures": declarations[app_name]}
 
-		self.assertEqual(preflight._collect_fixture_owners(), ["field_equals", "field_in"])
+		self.assertEqual(
+			preflight._collect_fixture_owners(DEFAULT_CUSTOM_FIELD), ["field_equals", "field_in"]
+		)
 
 	@patch(
 		"stock_additional.migration.preflight.frappe.get_installed_apps",
@@ -185,7 +226,7 @@ class TestFixtureOwnerCollection(IntegrationTestCase):
 		get_hooks.side_effect = lambda app_name=None, **kwargs: {"fixtures": declarations[app_name]}
 
 		self.assertEqual(
-			preflight._collect_fixture_owners(),
+			preflight._collect_fixture_owners(DEFAULT_CUSTOM_FIELD),
 			["dict_filters", "pair", "qualified"],
 		)
 
@@ -208,7 +249,7 @@ class TestFixtureOwnerCollection(IntegrationTestCase):
 		get_hooks.side_effect = hooks
 
 		self.assertEqual(
-			preflight._collect_fixture_owners(),
+			preflight._collect_fixture_owners(DEFAULT_CUSTOM_FIELD),
 			["broken_hooks", "unreadable_shape"],
 		)
 
@@ -228,10 +269,179 @@ class TestFixtureOwnerCollection(IntegrationTestCase):
 			]
 		}
 
-		self.assertEqual(preflight._collect_fixture_owners(), ["or_filtered"])
+		self.assertEqual(preflight._collect_fixture_owners(DEFAULT_CUSTOM_FIELD), ["or_filtered"])
+
+	@patch(
+		"stock_additional.migration.preflight.frappe.get_installed_apps",
+		return_value=["default_owner", "warehouse_owner"],
+	)
+	@patch("stock_additional.migration.preflight.frappe.get_hooks")
+	def test_requested_field_identity_selects_only_its_owner(self, get_hooks, _apps):
+		declarations = {
+			"default_owner": [{"dt": "Custom Field", "filters": [["name", "=", DEFAULT_CUSTOM_FIELD]]}],
+			"warehouse_owner": [{"dt": "Custom Field", "filters": [["name", "=", WAREHOUSE_CUSTOM_FIELD]]}],
+		}
+		get_hooks.side_effect = lambda app_name=None, **kwargs: {"fixtures": declarations[app_name]}
+
+		self.assertEqual(preflight._collect_fixture_owners(DEFAULT_CUSTOM_FIELD), ["default_owner"])
+		self.assertEqual(preflight._collect_fixture_owners(WAREHOUSE_CUSTOM_FIELD), ["warehouse_owner"])
+
+
+class TestCustomFieldContractCollection(IntegrationTestCase):
+	@patch(
+		"stock_additional.migration.preflight._collect_fixture_owners",
+		return_value=["stock_additional"],
+	)
+	@patch("stock_additional.migration.preflight.frappe.db.get_value", return_value=None)
+	def test_missing_warehouse_field_is_reported(self, _get_value, _owners):
+		report = preflight.collect_custom_field_contract(WAREHOUSE_CUSTOM_FIELD, require_database=True)
+
+		self.assertFalse(report["ok"])
+		self.assertTrue(report["database_checked"])
+		self.assertFalse(report["database_exists"])
+
+	@patch(
+		"stock_additional.migration.preflight._collect_fixture_owners",
+		return_value=["stock_additional"],
+	)
+	@patch("stock_additional.migration.preflight.frappe.db.get_value")
+	def test_wrong_warehouse_field_options_are_reported(self, get_value, _owners):
+		get_value.return_value = frappe._dict(
+			{
+				"name": WAREHOUSE_CUSTOM_FIELD,
+				"dt": "Item",
+				"fieldname": "custom_warehouse_uoms",
+				"fieldtype": "Table",
+				"options": "Other Child",
+				"insert_after": "custom_default_uom_warehouse",
+				"module": "Stock Additional",
+			}
+		)
+
+		report = preflight.collect_custom_field_contract(WAREHOUSE_CUSTOM_FIELD, require_database=True)
+
+		self.assertFalse(report["ok"])
+		self.assertEqual(report["mismatches"], {"options": ["Other Child", "Item Warehouse UOM"]})
+
+	@patch(
+		"stock_additional.migration.preflight._collect_fixture_owners",
+		return_value=["other_app", "stock_additional"],
+	)
+	@patch("stock_additional.migration.preflight.frappe.db.get_value")
+	def test_duplicate_warehouse_field_ownership_is_reported(self, get_value, _owners):
+		get_value.return_value = frappe._dict(
+			{
+				"name": WAREHOUSE_CUSTOM_FIELD,
+				"dt": "Item",
+				"fieldname": "custom_warehouse_uoms",
+				"fieldtype": "Table",
+				"options": "Item Warehouse UOM",
+				"insert_after": "custom_default_uom_warehouse",
+				"module": "Stock Additional",
+			}
+		)
+
+		report = preflight.collect_custom_field_contract(WAREHOUSE_CUSTOM_FIELD, require_database=True)
+
+		self.assertFalse(report["ok"])
+		self.assertEqual(report["fixture_owners"], ["other_app", "stock_additional"])
+
+
+class TestOperationalUOMConfigurationCollection(IntegrationTestCase):
+	def _collect(self, *, global_items=None, override_items=None, overrides=None, conversions=None):
+		global_items = [frappe._dict(row) for row in (global_items or [])]
+		override_items = [frappe._dict(row) for row in (override_items or [])]
+		overrides = [frappe._dict(row) for row in (overrides or [])]
+		conversions = [frappe._dict(row) for row in (conversions or [])]
+
+		def get_all(doctype, filters=None, fields=None, **kwargs):
+			if doctype == "Item":
+				if filters and "custom_default_uom_warehouse" in filters:
+					return global_items
+				return override_items
+			if doctype == "Item Warehouse UOM":
+				return overrides
+			if doctype == "UOM Conversion Detail":
+				return conversions
+			raise AssertionError(f"Unexpected query for {doctype}")
+
+		with patch("stock_additional.migration.preflight.frappe.db.get_all", side_effect=get_all):
+			return preflight.collect_invalid_custom_uom_items(include_warehouse_overrides=True)
+
+	def test_global_missing_conversion_uses_operational_report_shape(self):
+		invalid = self._collect(
+			global_items=[
+				{
+					"name": "ITEM-GLOBAL",
+					"stock_uom": "Nos",
+					"custom_default_uom_warehouse": "Box",
+				}
+			]
+		)
+
+		self.assertEqual(
+			invalid,
+			[
+				{
+					"item_code": "ITEM-GLOBAL",
+					"warehouse": None,
+					"uom": "Box",
+					"conversion_factor": 0.0,
+					"reason": "missing",
+				}
+			],
+		)
+
+	def test_duplicate_warehouse_rows_are_invalid(self):
+		invalid = self._collect(
+			override_items=[{"name": "ITEM-DUP", "stock_uom": "Nos"}],
+			overrides=[
+				{"parent": "ITEM-DUP", "warehouse": "Stores - X", "uom": "Box"},
+				{"parent": "ITEM-DUP", "warehouse": "Stores - X", "uom": "Box"},
+			],
+			conversions=[{"parent": "ITEM-DUP", "uom": "Box", "conversion_factor": 2}],
+		)
+
+		self.assertEqual(
+			invalid,
+			[
+				{
+					"item_code": "ITEM-DUP",
+					"warehouse": "Stores - X",
+					"uom": "Box",
+					"conversion_factor": 2.0,
+					"reason": "duplicate_warehouse",
+				}
+			],
+		)
+
+	def test_missing_warehouse_conversion_is_invalid(self):
+		invalid = self._collect(
+			override_items=[{"name": "ITEM-MISSING", "stock_uom": "Nos"}],
+			overrides=[{"parent": "ITEM-MISSING", "warehouse": "Stores - X", "uom": "Box"}],
+		)
+
+		self.assertEqual(invalid[0]["reason"], "missing")
+		self.assertEqual(invalid[0]["conversion_factor"], 0.0)
+		self.assertEqual(invalid[0]["warehouse"], "Stores - X")
+
+	def test_non_positive_warehouse_conversion_is_invalid(self):
+		invalid = self._collect(
+			override_items=[{"name": "ITEM-ZERO", "stock_uom": "Nos"}],
+			overrides=[{"parent": "ITEM-ZERO", "warehouse": "Stores - X", "uom": "Box"}],
+			conversions=[{"parent": "ITEM-ZERO", "uom": "Box", "conversion_factor": 0}],
+		)
+
+		self.assertEqual(invalid[0]["reason"], "non_positive")
+		self.assertEqual(invalid[0]["conversion_factor"], 0.0)
+		self.assertEqual(invalid[0]["warehouse"], "Stores - X")
 
 
 class TestStockPreflightExecution(IntegrationTestCase):
+	def setUp(self):
+		super().setUp()
+		self.addCleanup(frappe.db.rollback)
+
 	@patch("stock_additional.migration.preflight.frappe.db.get_all")
 	@patch("stock_additional.migration.preflight.frappe.db.exists", return_value=True)
 	def test_legacy_references_include_client_script_and_scheduled_job(self, _exists, get_all):
@@ -256,9 +466,58 @@ class TestStockPreflightExecution(IntegrationTestCase):
 		self.assertIn("phase", report)
 		self.assertEqual(report["phase"], "final")
 		self.assertIn("custom_uom_items", report)
-		self.assertIn("custom_field", report)
+		self.assertEqual(set(report["custom_fields"]), {DEFAULT_CUSTOM_FIELD, WAREHOUSE_CUSTOM_FIELD})
 		self.assertIn("scanner_hook", report)
 		self.assertIn("legacy_references", report)
+
+	def test_staged_upgrade_does_not_touch_unsynced_warehouse_schema(self):
+		def get_all(doctype, filters=None, fields=None, **kwargs):
+			if doctype == "Item Warehouse UOM":
+				raise AssertionError("staged preflight queried the unsynced child table")
+			if doctype == "Item":
+				self.assertNotIn("custom_warehouse_uoms", fields or [])
+				return []
+			if doctype == "UOM Conversion Detail":
+				return []
+			raise AssertionError(f"Unexpected staged query for {doctype}")
+
+		def get_value(doctype, name, fields, **kwargs):
+			if name == WAREHOUSE_CUSTOM_FIELD:
+				raise AssertionError("staged preflight queried the unsynced Custom Field")
+			return frappe._dict(
+				{
+					"name": DEFAULT_CUSTOM_FIELD,
+					"dt": "Item",
+					"fieldname": "custom_default_uom_warehouse",
+					"fieldtype": "Link",
+					"options": "UOM",
+					"insert_after": "stock_uom",
+					"module": None,
+				}
+			)
+
+		with (
+			patch("stock_additional.migration.preflight.frappe.db.get_all", side_effect=get_all),
+			patch("stock_additional.migration.preflight.frappe.db.get_value", side_effect=get_value),
+			patch(
+				"stock_additional.migration.preflight._collect_fixture_owners",
+				return_value=["stock_additional"],
+			),
+			patch(
+				"stock_additional.migration.preflight.collect_scanner_providers",
+				return_value=[{"app": "stock_additional", "path": STOCK_SCANNER}],
+			),
+			patch("stock_additional.migration.preflight.collect_legacy_references", return_value=[]),
+			patch("stock_additional.migration.preflight._check_signature_match", return_value=True),
+			patch(
+				"stock_additional.migration.preflight.frappe.get_hooks",
+				return_value={"erpnext.stock.utils.scan_barcode": STOCK_SCANNER},
+			),
+		):
+			report = preflight.run(phase="staged_upgrade")
+
+		self.assertTrue(report["custom_fields"][WAREHOUSE_CUSTOM_FIELD]["ok"])
+		self.assertFalse(report["custom_fields"][WAREHOUSE_CUSTOM_FIELD]["database_checked"])
 
 	def test_read_only_guarantee(self):
 		item_code = f"TEST-PF-ITEM-{frappe.generate_hash(length=8)}"

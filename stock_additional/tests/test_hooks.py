@@ -192,16 +192,44 @@ class TestStockHooks(IntegrationTestCase):
 		hooks = importlib.import_module("stock_additional.hooks")
 		self.assertEqual(hooks.TRANSACTION_DOCTYPES, TRANSACTION_DOCTYPES)
 		self.assertEqual(hooks.TRANSACTION_ASSETS, TRANSACTION_ASSETS)
-		expected = {doctype: TRANSACTION_ASSETS for doctype in TRANSACTION_DOCTYPES}
-		expected["Batch"] = BATCH_ASSETS
-		expected["Stock Reconciliation"] = STOCK_RECONCILIATION_ASSETS
-		self.assertEqual(
-			hooks.doctype_js,
-			expected,
-		)
 		self.assertEqual(
 			set(hooks.doctype_js),
 			set(TRANSACTION_DOCTYPES) | {"Batch", "Stock Reconciliation"},
+		)
+		for doctype in TRANSACTION_DOCTYPES:
+			self.assertEqual(
+				hooks.doctype_js[doctype],
+				[
+					"public/js/operational_uom/core.js",
+					"public/js/operational_uom/transaction.js",
+					"public/js/operational_uom/scanner.js",
+					"public/js/operational_uom/selector.js",
+				],
+			)
+		self.assertEqual(
+			hooks.doctype_js["Batch"],
+			[
+				"public/js/operational_uom/core.js",
+				"public/js/operational_uom/batch.js",
+			],
+		)
+		self.assertEqual(
+			hooks.doctype_js["Stock Reconciliation"],
+			[
+				"public/js/operational_uom/core.js",
+				"public/js/operational_uom/scanner.js",
+				"public/js/operational_uom/selector.js",
+				"public/js/operational_uom/stock_reconciliation.js",
+			],
+		)
+		self.assertEqual(
+			hooks.page_js,
+			{
+				"point-of-sale": [
+					"public/js/operational_uom/core.js",
+					"public/js/operational_uom/point_of_sale.js",
+				]
+			},
 		)
 		for asset in TRANSACTION_ASSETS:
 			self.assertTrue((Path(__file__).parents[1] / asset).is_file(), asset)

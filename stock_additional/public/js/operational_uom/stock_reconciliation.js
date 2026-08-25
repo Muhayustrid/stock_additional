@@ -109,7 +109,7 @@ frappe.provide("stock_additional.operational_uom");
 				await frappe.xcall("stock_additional.api.get_operational_uom", {
 					item_code: itemCode,
 					warehouse,
-				})
+				}, "GET")
 			)
 		);
 		const isCurrent = () => row.item_code === itemCode && rowWarehouse(frm, row) === warehouse;
@@ -140,7 +140,7 @@ frappe.provide("stock_additional.operational_uom");
 				}
 
 				const result = responseValue(
-					await frappe.xcall("stock_additional.api.get_operational_count", args)
+					await frappe.xcall("stock_additional.api.get_operational_count", args, "GET")
 				);
 				const stockQty = number(result?.stock_qty);
 				if (stockQty === null) throw new Error("Operational count response is invalid.");

@@ -155,6 +155,9 @@ function loadOperationalUOM({
 	};
 
 	context.frappe = {
+		meta: {
+			has_field: () => true,
+		},
 		provide(name) {
 			let target = context;
 			for (const part of name.split(".")) {
@@ -398,8 +401,8 @@ function selectorFixture({ item, resolver, setValueBehavior, callbackAutoData = 
 		bundleCalls.push(options);
 		return Promise.resolve({ message: { ok: true } });
 	};
-	context.frappe.xcall = async (method, args) => {
-		coreCalls.push({ method, args });
+	context.frappe.xcall = async (method, args, type) => {
+		coreCalls.push({ method, args, type });
 		return resolver(args);
 	};
 	context.frappe.get_precision = () => 3;
@@ -460,6 +463,19 @@ test("selector converts operational input while keeping bundle entries in Stock 
 	const bundleCall = bundleCalls.find((call) => call?.method?.endsWith("add_serial_batch_ledgers"));
 	assert.equal(bundleCall.args.entries, selector.dialog.fields_dict.entries.df.data);
 	assert.equal(bundleCall.args.entries[0].qty, 25);
+});
+
+test("selector availability resolver uses GET", async () => {
+	const fixture = selectorFixture({ resolver: () => resolved() });
+	await new Promise((resolve) => setImmediate(resolve));
+
+	const resolverCalls = fixture.coreCalls.filter(
+		(call) => call?.method === "stock_additional.api.get_operational_uom",
+	);
+	assert.deepEqual(
+		resolverCalls.map((call) => call.type),
+		["GET"],
+	);
 });
 
 test("selector availability uses the current Warehouse UOM without changing row UOM", async () => {
@@ -774,8 +790,8 @@ function reconciliationFixture({
 	}
 
 	context.frappe.ui.Dialog = Dialog;
-	context.frappe.xcall = async (method, args) => {
-		xcalls.push({ method, args });
+	context.frappe.xcall = async (method, args, type) => {
+		xcalls.push({ method, args, type });
 		if (method.endsWith("get_operational_uom")) return resolution;
 		if (countError) throw countError;
 		return typeof countResult === "function" ? countResult(args) : countResult;
@@ -911,6 +927,26 @@ test("Stock Reconciliation count rejection leaves the row unchanged", async () =
 	fixture.dialogs[0].values.loose_stock_qty = 12;
 
 	await assert.rejects(fixture.dialogs[0].options.primary_action(), /invalid loose quantity/);
+	assert.deepEqual(fixture.setValues, []);
+	assert.equal(fixture.row.qty, 7);
+});
+
+test("Stock Reconciliation resolver and count use GET before a failed count", async () => {
+	const fixture = reconciliationFixture({
+		countError: new Error("invalid loose quantity"),
+	});
+	await fixture.button.trigger("click");
+	fixture.dialogs[0].values.full_units = 2;
+	fixture.dialogs[0].values.loose_stock_qty = 12;
+
+	await assert.rejects(fixture.dialogs[0].options.primary_action(), /invalid loose quantity/);
+	assert.deepEqual(
+		fixture.xcalls.map(({ method, type }) => ({ method, type })),
+		[
+			{ method: "stock_additional.api.get_operational_uom", type: "GET" },
+			{ method: "stock_additional.api.get_operational_count", type: "GET" },
+		],
+	);
 	assert.deepEqual(fixture.setValues, []);
 	assert.equal(fixture.row.qty, 7);
 });
@@ -1107,6 +1143,50 @@ test("applyDefault resolves the row and sets only operational fields once", asyn
 	assert.equal(context.stock_additional.operational_uom.automaticRows.has("ROW-1"), true);
 });
 
+test("transaction resolver uses GET and a failure leaves the row unchanged", async () => {
+	const context = loadOperationalUOM();
+	const calls = [];
+	const row = {
+		name: "ROW-GET-FAILURE",
+		doctype: "Sales Invoice Item",
+		__islocal: true,
+		item_code: "ITEM-1",
+		warehouse: "Stores - C",
+		uom: "Pcs",
+		conversion_factor: 1,
+		qty: 7,
+		stock_qty: 7,
+	};
+	context.frappe.xcall = async (method, args, type) => {
+		calls.push({ method, args, type });
+		throw new Error("resolver unavailable");
+	};
+	context.frappe.model = {
+		set_value: () => {
+			throw new Error("failed resolution must not mutate the row");
+		},
+	};
+
+	await assert.rejects(
+		context.stock_additional.operational_uom.applyDefault(
+			{ doc: { doctype: "Sales Invoice" } },
+			row,
+		),
+		/resolver unavailable/,
+	);
+	assert.deepEqual(JSON.parse(JSON.stringify(calls)), [
+		{
+			method: "stock_additional.api.get_operational_uom",
+			args: { item_code: "ITEM-1", warehouse: "Stores - C" },
+			type: "GET",
+		},
+	]);
+	assert.deepEqual(
+		{ uom: row.uom, conversion_factor: row.conversion_factor, qty: row.qty, stock_qty: row.stock_qty },
+		{ uom: "Pcs", conversion_factor: 1, qty: 7, stock_qty: 7 },
+	);
+});
+
 test("warehouse changes preserve physical stock quantity while re-resolving automatic rows", async () => {
 	const context = loadOperationalUOM();
 	const row = {
@@ -1171,6 +1251,98 @@ test("Stock Entry warehouse changes preserve transfer quantity", async () => {
 	await state.handleWarehouseChange({ doc: { doctype: "Stock Entry" } }, row);
 	assert.deepEqual(JSON.parse(JSON.stringify(values)), [{ uom: "Box", conversion_factor: 24, qty: 2 }]);
 	assert.equal(row.transfer_qty, 48);
+});
+
+test("precision-2 defaults restore normal-row stock quantity after standard rounding", async () => {
+	const context = loadOperationalUOM();
+	installFormatter(context, 2);
+	const row = {
+		name: "ROW-PRECISION-NORMAL",
+		doctype: "Sales Invoice Item",
+		__islocal: true,
+		item_code: "ITEM-1",
+		warehouse: "Stores - C",
+		uom: "Pcs",
+		conversion_factor: 1,
+		qty: 1,
+		stock_qty: 1,
+	};
+	context.frappe.xcall = async () => resolved({ uom: "Set", conversion_factor: 6 });
+	const writes = [];
+	let state;
+	context.frappe.model = {
+		set_value: async (_doctype, name, values) => {
+			writes.push({ values, applying: state.applyingRows.has(name) });
+			Object.assign(row, values);
+			if (Object.hasOwn(values, "qty")) {
+				row.qty = Number(row.qty.toFixed(context.frappe.get_precision()));
+				row.stock_qty = row.qty * row.conversion_factor;
+			} else if (Object.hasOwn(values, "stock_qty")) {
+				row.conversion_factor = row.stock_qty / row.qty;
+				row.qty = Number(row.qty.toFixed(context.frappe.get_precision()));
+			}
+		},
+	};
+	state = context.stock_additional.operational_uom;
+
+	await state.applyDefault({ doc: { doctype: "Sales Invoice" } }, row);
+
+	assert.deepEqual(JSON.parse(JSON.stringify(writes)), [
+		{
+			values: { uom: "Set", conversion_factor: 6, qty: 1 / 6 },
+			applying: true,
+		},
+		{ values: { stock_qty: 1 }, applying: true },
+	]);
+	assert.equal(row.qty, 1 / 6);
+	assert.equal(row.stock_qty, 1);
+	assert.equal(row.conversion_factor, 6);
+	assert.equal(state.explicitRows.has(row.name), false);
+});
+
+test("precision-2 defaults restore Stock Entry transfer quantity after standard rounding", async () => {
+	const context = loadOperationalUOM();
+	installFormatter(context, 2);
+	const row = {
+		name: "ROW-PRECISION-STOCK-ENTRY",
+		doctype: "Stock Entry Detail",
+		__islocal: true,
+		item_code: "ITEM-1",
+		s_warehouse: "Source - C",
+		t_warehouse: "Target - C",
+		uom: "Pcs",
+		conversion_factor: 1,
+		qty: 1,
+		transfer_qty: 1,
+	};
+	context.frappe.xcall = async () => resolved({ uom: "Set", conversion_factor: 6 });
+	const writes = [];
+	let state;
+	context.frappe.model = {
+		set_value: async (_doctype, name, values) => {
+			writes.push({ values, applying: state.applyingRows.has(name) });
+			Object.assign(row, values);
+			if (Object.hasOwn(values, "qty")) {
+				row.qty = Number(row.qty.toFixed(context.frappe.get_precision()));
+				row.transfer_qty = row.qty * row.conversion_factor;
+			}
+		},
+	};
+	state = context.stock_additional.operational_uom;
+
+	await state.applyDefault({ doc: { doctype: "Stock Entry" } }, row);
+
+	assert.deepEqual(JSON.parse(JSON.stringify(writes)), [
+		{
+			values: { uom: "Set", conversion_factor: 6, qty: 1 / 6 },
+			applying: true,
+		},
+		{ values: { transfer_qty: 1 }, applying: true },
+	]);
+	assert.equal(row.qty, 1 / 6);
+	assert.equal(row.transfer_qty, 1);
+	assert.equal(row.conversion_factor, 6);
+	assert.equal(state.explicitRows.has(row.name), false);
 });
 
 test("automatic and explicit markers transition without writing to rows", async () => {
@@ -1238,6 +1410,59 @@ test("item_code wrapper preserves context, waits for the server, then applies th
 	await frm.cscript.item_code.apply(originalThis, [frm.doc, "Sales Invoice Item", "ROW-1"]);
 	assert.deepEqual(events, ["original", "after_server_call", "xcall", "set_value"]);
 	assert.equal(state.automaticRows.has("ROW-1"), true);
+});
+
+test("transaction adapter no-ops when child metadata lacks required standard fields", async () => {
+	for (const [parentDoctype, childDoctype] of [
+		["Subcontracting Order", "Subcontracting Order Item"],
+		["Subcontracting Receipt", "Subcontracting Receipt Item"],
+	]) {
+		const context = loadOperationalUOM();
+		const row = {
+			name: `ROW-${parentDoctype}`,
+			doctype: childDoctype,
+			__islocal: true,
+			item_code: "ITEM-1",
+			warehouse: "Stores - C",
+			qty: 1,
+			conversion_factor: 1,
+		};
+		const frm = { doc: { doctype: parentDoctype, items: [row] }, cscript: {} };
+		const availableFields = new Set(["qty", "conversion_factor"]);
+		context.frappe.meta.has_field = (doctype, fieldname) =>
+			doctype === childDoctype && availableFields.has(fieldname);
+		context.frappe.get_doc = (_doctype, name) =>
+			frm.doc.items.find((candidate) => candidate.name === name);
+		context.frappe.after_server_call = async () => {};
+		let originalCalls = 0;
+		let resolverCalls = 0;
+		let mutationCalls = 0;
+		frm.cscript.item_code = () => {
+			originalCalls += 1;
+		};
+		context.frappe.xcall = async () => {
+			resolverCalls += 1;
+			return resolved();
+		};
+		context.frappe.model = {
+			set_value: async (_doctype, _name, values) => {
+				mutationCalls += 1;
+				Object.assign(row, values);
+			},
+		};
+		context.stock_additional.operational_uom.install_transaction_adapter(frm);
+
+		await frm.cscript.item_code(frm.doc, childDoctype, row.name);
+
+		assert.equal(originalCalls, 1, parentDoctype);
+		assert.equal(resolverCalls, 0, parentDoctype);
+		assert.equal(mutationCalls, 0, parentDoctype);
+		assert.deepEqual(
+			{ qty: row.qty, uom: row.uom, conversion_factor: row.conversion_factor },
+			{ qty: 1, uom: undefined, conversion_factor: 1 },
+			parentDoctype,
+		);
+	}
 });
 
 test("item_code wrapper preserves barcode and pending explicit UOM choices", async () => {

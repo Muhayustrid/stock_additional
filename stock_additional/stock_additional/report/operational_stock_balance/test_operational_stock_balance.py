@@ -135,7 +135,7 @@ class TestOperationalStockBalance(TestCase):
 		resolve_bulk.assert_called_once_with([("ITEM-1", "Warehouse - C"), ("ITEM-2", "Warehouse - D")])
 		self.assertEqual(len(rows), 100)
 
-	def test_strips_forbidden_core_flags_without_mutating_caller_filters(self):
+	def test_strips_forbidden_core_flags_without_mutating_caller_filters_or_filter_shape(self):
 		adapter = _adapter()
 		caller_filters = {
 			"company": "_Test Company",
@@ -155,6 +155,7 @@ class TestOperationalStockBalance(TestCase):
 		with patch.object(adapter, "core_execute", side_effect=core_execute):
 			adapter.execute(caller_filters)
 
+		self.assertEqual(received_filters[0].company, "_Test Company")
 		self.assertEqual(
 			received_filters,
 			[

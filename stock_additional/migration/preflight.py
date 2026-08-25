@@ -8,7 +8,26 @@ from frappe.utils import flt
 
 CORE_SCANNER_METHOD = "erpnext.stock.utils.scan_barcode"
 STOCK_SCANNER = "stock_additional.overrides.barcode_scanner.custom_scan_barcode"
-CUSTOM_FIELD_NAME = "Item-custom_default_uom_warehouse"
+DEFAULT_CUSTOM_FIELD_NAME = "Item-custom_default_uom_warehouse"
+WAREHOUSE_CUSTOM_FIELD_NAME = "Item-custom_warehouse_uoms"
+CUSTOM_FIELD_CONTRACTS = {
+	DEFAULT_CUSTOM_FIELD_NAME: {
+		"dt": "Item",
+		"fieldname": "custom_default_uom_warehouse",
+		"fieldtype": "Link",
+		"options": "UOM",
+		"insert_after": "stock_uom",
+		"module": None,
+	},
+	WAREHOUSE_CUSTOM_FIELD_NAME: {
+		"dt": "Item",
+		"fieldname": "custom_warehouse_uoms",
+		"fieldtype": "Table",
+		"options": "Item Warehouse UOM",
+		"insert_after": "custom_default_uom_warehouse",
+		"module": "Stock Additional",
+	},
+}
 
 UNSUPPORTED_PATHS = [
 	"bakery_manufacturing.overrides.barcode_scanner.custom_scan_barcode",
@@ -16,102 +35,181 @@ UNSUPPORTED_PATHS = [
 ]
 
 
-def collect_invalid_custom_uom_items() -> list[dict]:
-	items = frappe.db.get_all(
+def collect_invalid_custom_uom_items(*, include_warehouse_overrides: bool = True) -> list[dict]:
+	global_items = frappe.db.get_all(
 		"Item",
 		filters={"custom_default_uom_warehouse": ["is", "set"]},
 		fields=["name", "stock_uom", "custom_default_uom_warehouse"],
 	)
+	item_by_code = {item.name: item for item in global_items}
+	override_rows = []
+	if include_warehouse_overrides:
+		override_rows = frappe.db.get_all(
+			"Item Warehouse UOM",
+			filters={"parenttype": "Item"},
+			fields=["parent", "warehouse", "uom"],
+		)
+		override_item_codes = sorted({row.parent for row in override_rows} - set(item_by_code))
+		if override_item_codes:
+			override_items = frappe.db.get_all(
+				"Item",
+				filters={"name": ["in", override_item_codes]},
+				fields=["name", "stock_uom"],
+			)
+			item_by_code.update({item.name: item for item in override_items})
 
-	items = [
-		item
-		for item in items
-		if item.custom_default_uom_warehouse and item.custom_default_uom_warehouse != item.stock_uom
+	configured_rows = [
+		{
+			"item_code": item.name,
+			"warehouse": None,
+			"uom": item.custom_default_uom_warehouse,
+			"stock_uom": item.stock_uom,
+		}
+		for item in global_items
+		if item.custom_default_uom_warehouse
 	]
+	configured_rows.extend(
+		{
+			"item_code": row.parent,
+			"warehouse": row.warehouse,
+			"uom": row.uom,
+			"stock_uom": item_by_code.get(row.parent, {}).get("stock_uom"),
+		}
+		for row in override_rows
+	)
 
-	if not items:
+	if not configured_rows:
 		return []
 
-	item_names = [item.name for item in items]
+	item_names = sorted({row["item_code"] for row in configured_rows})
 	uom_rows = frappe.db.get_all(
 		"UOM Conversion Detail",
 		filters={"parent": ["in", item_names], "parenttype": "Item"},
 		fields=["parent", "uom", "conversion_factor"],
 	)
 
-	uom_map = {}
-	for row in uom_rows:
-		uom_map[(row.parent, row.uom)] = flt(row.conversion_factor)
+	uom_map = {(row.parent, row.uom): flt(row.conversion_factor) for row in uom_rows}
 
 	invalid = []
-	for item in items:
-		custom_uom = item.custom_default_uom_warehouse
-		key = (item.name, custom_uom)
-		if key not in uom_map:
+	seen_warehouses = set()
+	reported_duplicates = set()
+	for row in configured_rows:
+		item_code = row["item_code"]
+		warehouse = row["warehouse"]
+		uom = row["uom"]
+		factor = uom_map.get((item_code, uom))
+
+		if warehouse is not None:
+			warehouse_key = (item_code, warehouse)
+			if warehouse_key in seen_warehouses and warehouse_key not in reported_duplicates:
+				invalid.append(
+					{
+						"item_code": item_code,
+						"warehouse": warehouse,
+						"uom": uom,
+						"conversion_factor": 0.0 if factor is None else factor,
+						"reason": "duplicate_warehouse",
+					}
+				)
+				reported_duplicates.add(warehouse_key)
+			seen_warehouses.add(warehouse_key)
+
+		if not warehouse and warehouse is not None:
 			invalid.append(
 				{
-					"item_code": item.name,
-					"stock_uom": item.stock_uom,
-					"custom_uom": custom_uom,
+					"item_code": item_code,
+					"warehouse": warehouse,
+					"uom": uom,
+					"conversion_factor": 0.0,
+					"reason": "missing_warehouse",
+				}
+			)
+		if uom == row["stock_uom"]:
+			continue
+		if factor is None or not uom:
+			invalid.append(
+				{
+					"item_code": item_code,
+					"warehouse": warehouse,
+					"uom": uom,
 					"conversion_factor": 0.0,
 					"reason": "missing",
 				}
 			)
-		else:
-			factor = uom_map[key]
-			if factor <= 0:
-				invalid.append(
-					{
-						"item_code": item.name,
-						"stock_uom": item.stock_uom,
-						"custom_uom": custom_uom,
-						"conversion_factor": factor,
-						"reason": "non_positive",
-					}
-				)
+		elif factor <= 0:
+			invalid.append(
+				{
+					"item_code": item_code,
+					"warehouse": warehouse,
+					"uom": uom,
+					"conversion_factor": factor,
+					"reason": "non_positive",
+				}
+			)
 
-	invalid.sort(key=lambda r: r["item_code"])
+	invalid.sort(
+		key=lambda row: (
+			row["item_code"],
+			row["warehouse"] or "",
+			row["uom"] or "",
+			row["reason"],
+		)
+	)
 	return invalid
 
 
-def collect_custom_field_contract() -> dict:
-	db_field = frappe.db.get_value(
-		"Custom Field",
-		CUSTOM_FIELD_NAME,
-		["name", "dt", "fieldname", "fieldtype", "options", "insert_after", "module"],
-		as_dict=True,
-	)
-
-	if not db_field:
-		return {
-			"ok": False,
-			"name": CUSTOM_FIELD_NAME,
-			"database_exists": False,
-			"mismatches": {"name": [None, CUSTOM_FIELD_NAME]},
-			"fixture_owners": _collect_fixture_owners(),
-		}
-
+def collect_custom_field_contract(
+	field_name: str = DEFAULT_CUSTOM_FIELD_NAME, *, require_database: bool = True
+) -> dict:
+	expected = {"name": field_name, **CUSTOM_FIELD_CONTRACTS[field_name]}
 	fixture_content = json.loads(
 		Path(frappe.get_app_path("stock_additional", "fixtures", "custom_field.json")).read_text()
 	)
-	expected = fixture_content[0]
+	fixture_matches = [row for row in fixture_content if row.get("name") == field_name]
+	fixture_mismatches = {}
+	if len(fixture_matches) != 1:
+		fixture_mismatches["count"] = [len(fixture_matches), 1]
+	else:
+		fixture = fixture_matches[0]
+		fixture_mismatches = {
+			key: [fixture.get(key), expected_value]
+			for key, expected_value in expected.items()
+			if fixture.get(key) != expected_value
+		}
 
-	keys_to_check = ["dt", "fieldname", "fieldtype", "options", "insert_after", "module"]
+	db_field = None
 	mismatches = {}
-	for key in keys_to_check:
-		actual_val = db_field.get(key)
-		expected_val = expected.get(key)
-		if actual_val != expected_val:
-			mismatches[key] = [actual_val, expected_val]
+	if require_database:
+		db_field = frappe.db.get_value(
+			"Custom Field",
+			field_name,
+			list(expected),
+			as_dict=True,
+		)
+		if db_field:
+			mismatches = {
+				key: [db_field.get(key), expected_value]
+				for key, expected_value in expected.items()
+				if db_field.get(key) != expected_value
+			}
+		else:
+			mismatches = {"name": [None, field_name]}
 
-	fixture_owners = _collect_fixture_owners()
-	ok = (len(mismatches) == 0) and (fixture_owners == ["stock_additional"])
+	fixture_owners = _collect_fixture_owners(field_name)
+	database_exists = bool(db_field) if require_database else None
+	ok = (
+		not fixture_mismatches
+		and fixture_owners == ["stock_additional"]
+		and (not require_database or (database_exists and not mismatches))
+	)
 
 	return {
 		"ok": ok,
-		"name": CUSTOM_FIELD_NAME,
-		"database_exists": True,
+		"name": field_name,
+		"database_checked": require_database,
+		"database_exists": database_exists,
 		"mismatches": mismatches,
+		"fixture_mismatches": fixture_mismatches,
 		"fixture_owners": fixture_owners,
 	}
 
@@ -152,7 +250,7 @@ def _filter_conditions(filters) -> list | None:
 	return None
 
 
-def _selects_target_field(filters, target_fieldname: str) -> bool:
+def _selects_target_field(filters, target_field_name: str) -> bool:
 	"""Whether a fixture's filters can select the field this cutover owns.
 
 	Unrecognized shapes return ``True``: an ownership gate must not report clean
@@ -161,6 +259,7 @@ def _selects_target_field(filters, target_fieldname: str) -> bool:
 	conditions = _filter_conditions(filters)
 	if conditions is None:
 		return True
+	target_fieldname = target_field_name.split("-", 1)[-1]
 	for condition in conditions:
 		parsed = _normalize_filter(condition)
 		if parsed is None:
@@ -171,16 +270,15 @@ def _selects_target_field(filters, target_fieldname: str) -> bool:
 		if field not in {"name", "fieldname"} or operator.lower() not in {"=", "in"}:
 			continue
 		values = value if operator.lower() == "in" and isinstance(value, (list, tuple, set)) else [value]
-		if (field == "name" and CUSTOM_FIELD_NAME in values) or (
+		if (field == "name" and target_field_name in values) or (
 			field == "fieldname" and target_fieldname in values
 		):
 			return True
 	return False
 
 
-def _collect_fixture_owners() -> list[str]:
+def _collect_fixture_owners(field_name: str) -> list[str]:
 	owners = set()
-	target_fieldname = CUSTOM_FIELD_NAME.split("-", 1)[-1]
 	for app in frappe.get_installed_apps():
 		try:
 			hooks = frappe.get_hooks(app_name=app)
@@ -198,7 +296,7 @@ def _collect_fixture_owners() -> list[str]:
 			if not filters:
 				owners.add(app)
 				continue
-			if _selects_target_field(filters, target_fieldname):
+			if _selects_target_field(filters, field_name):
 				owners.add(app)
 	return sorted(owners)
 
@@ -260,8 +358,14 @@ def _check_signature_match() -> bool:
 
 
 def run(phase: Literal["staged_upgrade", "final"] = "final") -> dict:
-	invalid_items = collect_invalid_custom_uom_items()
-	custom_field = collect_custom_field_contract()
+	is_final = phase == "final"
+	invalid_items = collect_invalid_custom_uom_items(include_warehouse_overrides=is_final)
+	custom_fields = {
+		DEFAULT_CUSTOM_FIELD_NAME: collect_custom_field_contract(DEFAULT_CUSTOM_FIELD_NAME),
+		WAREHOUSE_CUSTOM_FIELD_NAME: collect_custom_field_contract(
+			WAREHOUSE_CUSTOM_FIELD_NAME, require_database=is_final
+		),
+	}
 	providers = collect_scanner_providers()
 	legacy_refs = collect_legacy_references()
 
@@ -289,7 +393,7 @@ def run(phase: Literal["staged_upgrade", "final"] = "final") -> dict:
 			"ok": len(invalid_items) == 0,
 			"invalid": invalid_items,
 		},
-		"custom_field": custom_field,
+		"custom_fields": custom_fields,
 		"scanner_hook": {
 			"ok": scanner_ok,
 			"method": CORE_SCANNER_METHOD,
@@ -312,12 +416,18 @@ def assert_clean(report: dict, phase: str = "final") -> None:
 		invalid = report.get("custom_uom_items", {}).get("invalid", [])
 		failures.append(f"Invalid custom UOM Items found ({len(invalid)}): {invalid}")
 
-	cf = report.get("custom_field", {})
-	if not cf.get("ok"):
-		failures.append(
-			f"Custom Field contract failed: database_exists={cf.get('database_exists')}, "
-			f"mismatches={cf.get('mismatches')}, fixture_owners={cf.get('fixture_owners')}"
-		)
+	custom_fields = report.get("custom_fields", {})
+	for field_name in CUSTOM_FIELD_CONTRACTS:
+		field = custom_fields.get(field_name, {})
+		if not field.get("ok"):
+			failures.append(
+				f"Custom Field contract failed for {field_name}: "
+				f"database_checked={field.get('database_checked')}, "
+				f"database_exists={field.get('database_exists')}, "
+				f"mismatches={field.get('mismatches')}, "
+				f"fixture_mismatches={field.get('fixture_mismatches')}, "
+				f"fixture_owners={field.get('fixture_owners')}"
+			)
 
 	sh = report.get("scanner_hook", {})
 	if not sh.get("ok"):

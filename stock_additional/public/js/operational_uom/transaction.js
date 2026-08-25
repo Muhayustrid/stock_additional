@@ -41,6 +41,17 @@ frappe.provide("stock_additional.operational_uom");
 		return row?.doctype === "Stock Entry Detail" || frm?.doc?.doctype === "Stock Entry";
 	}
 
+	function physicalField(row, frm) {
+		return stockEntryRow(row, frm) ? "transfer_qty" : "stock_qty";
+	}
+
+	function supportsOperationalFields(row, frm) {
+		if (!row?.doctype || typeof frappe.meta?.has_field !== "function") return false;
+		return ["qty", "uom", "conversion_factor", physicalField(row, frm)].every((fieldname) =>
+			Boolean(frappe.meta.has_field(row.doctype, fieldname)),
+		);
+	}
+
 	function shouldApply(row) {
 		return Boolean(
 			row?.__islocal &&
@@ -84,8 +95,7 @@ frappe.provide("stock_additional.operational_uom");
 		const explicit = finite(preserved);
 		if (explicit !== null) return explicit;
 
-		const physicalField = stockEntryRow(row, frm) ? "transfer_qty" : "stock_qty";
-		const physical = finite(row?.[physicalField]);
+		const physical = finite(row?.[physicalField(row, frm)]);
 		if (physical !== null) return physical;
 
 		const qty = finite(row?.qty) ?? 0;
@@ -123,7 +133,7 @@ frappe.provide("stock_additional.operational_uom");
 		const result = await frappe.xcall("stock_additional.api.get_operational_uom", {
 			item_code: snapshot.item_code,
 			warehouse: snapshot.warehouse,
-		});
+		}, "GET");
 		return { ...snapshot, resolved: resolutionResult(result) };
 	}
 
@@ -133,14 +143,21 @@ frappe.provide("stock_additional.operational_uom");
 			throw new Error("Operational UOM resolution is invalid.");
 		}
 
+		const physicalQty = currentStockQty(row, frm, preserved);
+		const fieldname = physicalField(row, frm);
 		const values = {
 			uom: resolved.uom,
 			conversion_factor: factor,
-			qty: currentStockQty(row, frm, preserved) / factor,
+			qty: physicalQty / factor,
 		};
 		if (row.name) state.applyingRows.set(row.name, true);
 		try {
 			await frappe.model.set_value(row.doctype, row.name, values);
+			if (finite(row[fieldname]) !== physicalQty) {
+				row.qty = values.qty;
+				await frappe.model.set_value(row.doctype, row.name, { [fieldname]: physicalQty });
+				row.qty = values.qty;
+			}
 		} finally {
 			if (row.name) state.applyingRows.delete(row.name);
 		}
@@ -262,6 +279,7 @@ frappe.provide("stock_additional.operational_uom");
 					await afterServerCall();
 					const row = rowFromArgs(frm, args) || beforeRow;
 					if (!row) return result;
+					if (!supportsOperationalFields(row, frm)) return result;
 
 					if (field === "item_code") {
 						if (!shouldApply(row)) return result;

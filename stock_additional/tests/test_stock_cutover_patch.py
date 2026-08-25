@@ -33,6 +33,37 @@ class TestStockCutoverPatch(IntegrationTestCase):
 			phase="staged_upgrade",
 		)
 
+	def test_execute_carries_cold_schema_safe_warehouse_field_report(self):
+		field_report = {
+			"ok": True,
+			"database_checked": False,
+			"database_exists": None,
+			"mismatches": {},
+			"fixture_mismatches": {},
+			"fixture_owners": ["stock_additional"],
+		}
+		with (
+			patch.object(assert_stock_cutover_ready.preflight, "assert_clean") as assert_clean,
+			patch.object(
+				assert_stock_cutover_ready.preflight,
+				"collect_invalid_custom_uom_items",
+				return_value=[],
+			),
+			patch.object(
+				assert_stock_cutover_ready.preflight,
+				"collect_custom_field_contract",
+				return_value=field_report,
+			),
+			patch.object(assert_stock_cutover_ready.preflight, "collect_scanner_providers", return_value=[]),
+			patch.object(assert_stock_cutover_ready.preflight, "collect_legacy_references", return_value=[]),
+			patch.object(assert_stock_cutover_ready.preflight, "_check_signature_match", return_value=False),
+		):
+			assert_stock_cutover_ready.execute()
+
+		report = assert_clean.call_args.args[0]
+		warehouse_field = report["custom_fields"]["Item-custom_warehouse_uoms"]
+		self.assertFalse(warehouse_field["database_checked"])
+
 	@patch(
 		"stock_additional.patches.v1_0.assert_stock_cutover_ready.preflight.run",
 		return_value={"phase": "staged_upgrade"},

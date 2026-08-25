@@ -52,7 +52,10 @@ class TestOperationalAPI(unittest.TestCase):
 
 	def test_get_operational_count_returns_stock_qty_and_display(self):
 		resolution = resolved()
-		with patch("stock_additional.api._get_permission_checked_resolution", return_value=resolution):
+		with (
+			patch("stock_additional.api._get_permission_checked_resolution", return_value=resolution),
+			patch("stock_additional.quantities.frappe.get_precision", return_value=3),
+		):
 			result = get_operational_count("ITEM-1", "Stores - C", full_units=2, loose_stock_qty=1)
 
 		self.assertEqual(result, {"stock_qty": 25, "display": "2 Pack + 1 Pcs (25 Pcs)"})

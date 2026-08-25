@@ -225,7 +225,8 @@ frappe.provide("stock_additional.operational_uom");
 		try {
 			request = frappe.xcall(
 				"stock_additional.api.get_operational_uom",
-				resolverArgs(selector, warehouse)
+				resolverArgs(selector, warehouse),
+				"GET"
 			);
 		} catch (error) {
 			return Promise.reject(error);

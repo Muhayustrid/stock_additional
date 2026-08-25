@@ -1,3 +1,4 @@
+import frappe
 from erpnext.stock.report.stock_balance.stock_balance import execute as core_execute
 
 from stock_additional.exceptions import OperationalUOMCompatibilityError
@@ -70,7 +71,7 @@ def _operational_columns() -> list[dict]:
 
 
 def execute(filters=None):
-	core_filters = dict(filters or {})
+	core_filters = frappe._dict(filters or {})
 	core_filters.pop("show_alt_uom_balance", None)
 	core_filters.pop("include_uom", None)
 	core_columns, core_rows = core_execute(core_filters)
