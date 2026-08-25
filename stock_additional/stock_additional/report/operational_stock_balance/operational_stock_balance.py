@@ -70,7 +70,10 @@ def _operational_columns() -> list[dict]:
 
 
 def execute(filters=None):
-	core_columns, core_rows = core_execute(filters)
+	core_filters = dict(filters or {})
+	core_filters.pop("show_alt_uom_balance", None)
+	core_filters.pop("include_uom", None)
+	core_columns, core_rows = core_execute(core_filters)
 	missing_fields = CORE_FIELDS - _column_fieldnames(core_columns)
 	if missing_fields:
 		raise OperationalUOMCompatibilityError("Stock Balance", missing_fields)

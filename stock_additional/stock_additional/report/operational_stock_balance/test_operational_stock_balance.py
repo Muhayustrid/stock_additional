@@ -135,6 +135,39 @@ class TestOperationalStockBalance(TestCase):
 		resolve_bulk.assert_called_once_with([("ITEM-1", "Warehouse - C"), ("ITEM-2", "Warehouse - D")])
 		self.assertEqual(len(rows), 100)
 
+	def test_strips_forbidden_core_flags_without_mutating_caller_filters(self):
+		adapter = _adapter()
+		caller_filters = {
+			"company": "_Test Company",
+			"from_date": "2026-01-01",
+			"item_code": ["ITEM-1"],
+			"warehouse": ["Warehouse - C"],
+			"show_alt_uom_balance": 1,
+			"include_uom": "Pack",
+		}
+		original_filters = caller_filters.copy()
+		received_filters = []
+
+		def core_execute(filters):
+			received_filters.append(filters)
+			return _columns(), []
+
+		with patch.object(adapter, "core_execute", side_effect=core_execute):
+			adapter.execute(caller_filters)
+
+		self.assertEqual(
+			received_filters,
+			[
+				{
+					"company": "_Test Company",
+					"from_date": "2026-01-01",
+					"item_code": ["ITEM-1"],
+					"warehouse": ["Warehouse - C"],
+				}
+			],
+		)
+		self.assertEqual(caller_filters, original_filters)
+
 	def test_raises_named_compatibility_error_before_resolving(self):
 		adapter = _adapter()
 		with (
