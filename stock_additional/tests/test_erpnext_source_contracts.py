@@ -37,6 +37,29 @@ class TestERPNextSourceContracts(IntegrationTestCase):
 				f"SOURCE CONTRACT: installed Stock Balance missing {fieldname}",
 			)
 
+	def test_operational_batch_balance_pins_installed_core_report_shape(self):
+		adapter = (
+			Path(__file__).parents[1]
+			/ "stock_additional/report/operational_batch_balance/operational_batch_balance.py"
+		)
+		self.assertTrue(adapter.is_file(), "SOURCE CONTRACT: missing Operational Batch Balance adapter")
+		adapter_text = adapter.read_text()
+		self.assertIn(
+			"from erpnext.stock.report.available_batch_report.available_batch_report import execute as core_execute",
+			adapter_text,
+		)
+
+		core = Path(erpnext.__file__).parent / "stock/report/available_batch_report/available_batch_report.py"
+		core_text = core.read_text()
+		self.assertIn("def execute(filters=None):", core_text)
+		self.assertIn("return columns, data", core_text)
+		for fieldname in ("item_code", "warehouse", "batch_no", "expiry_date", "balance_qty"):
+			self.assertIn(
+				f'"fieldname": "{fieldname}"',
+				core_text,
+				f"SOURCE CONTRACT: installed Available Batch Report missing {fieldname}",
+			)
+
 	def test_selector_adapter_pins_core_methods_and_bundle_call(self):
 		selector = Path(erpnext.__file__).parent / "public/js/utils/serial_no_batch_selector.js"
 		selector_text = selector.read_text()
