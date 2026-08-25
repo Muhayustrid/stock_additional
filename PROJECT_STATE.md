@@ -23,10 +23,10 @@ Add Operational UOM for scanning, transaction input, POS, Batch views, selector,
 
 - Path: `/Users/rotiropi/DockerERPNext/frappe_docker/development/frappe-bench/apps/stock_additional/.worktrees/operational-uom`
 - Branch: `codex/operational-uom`
-- HEAD: `d996802` (`test: gate operational UOM rollout`)
+- HEAD: `4273ccf` (`fix: gate operational UOM rollout — strict Desk 10/10 (318 assertions)`)
 - Merge base: `6260e1824819a2f8d8f4e51832cdadb6f5ab841f`
 - Test site: `stock-fresh.localhost`
-- Working tree: dirty by design; Task 12 fix is uncommitted (12 files + 1 new test).
+- Working tree: clean; Task 12 fix committed as `4273ccf`, 10/10 strict Desk PASS, gate green.
 
 ## Completed work
 
