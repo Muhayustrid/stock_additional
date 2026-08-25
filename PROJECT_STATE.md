@@ -157,7 +157,7 @@ representative workflow.
   hide them, and no tests were weakened or skipped.
 - Historical deferred coverage minors (Stock Reconciliation scanner context and exact report filter
   metadata parsing) remain review notes in the SDD ledger; they do not block this rollout gate.
-- Task 12 implementation commit: `<TASK12_COMMIT>` (`test: gate operational UOM rollout`).
+- Task 12 implementation commit: `bdca550` (`test: gate operational UOM rollout`).
 - Next action is independent review/integration of this branch with explicit authorization. Push,
   merge, deploy, production migration, and operator-site changes remain unauthorized.
 
