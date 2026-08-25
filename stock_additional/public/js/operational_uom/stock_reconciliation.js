@@ -14,6 +14,18 @@ frappe.provide("stock_additional.operational_uom");
 		return result?.message ?? result;
 	}
 
+	function escapeText(value) {
+		const text = String(value ?? "");
+		if (typeof frappe.utils?.escape_html === "function") return frappe.utils.escape_html(text);
+		return text.replace(
+			/[&<>"']/g,
+			(character) =>
+				({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[
+					character
+				])
+		);
+	}
+
 	function rowWarehouse(frm, row) {
 		return row?.warehouse || frm?.doc?.set_warehouse || frm?.doc?.last_scanned_warehouse;
 	}
@@ -46,6 +58,8 @@ frappe.provide("stock_additional.operational_uom");
 	function dialogFields(resolved, row) {
 		const factor = resolved.conversion_factor;
 		const stockQty = number(row?.qty) ?? 0;
+		const uom = escapeText(resolved.uom);
+		const stockUOM = escapeText(resolved.stock_uom);
 		const fields = [];
 		if (resolved.must_be_whole_number) {
 			fields.push(
@@ -54,21 +68,18 @@ frappe.provide("stock_additional.operational_uom");
 					fieldname: "full_units",
 					label: __("Full Units"),
 					default: Math.floor(stockQty / factor),
-					description: __(
-						"One {0} equals {1} {2}.",
-						[resolved.uom, factor, resolved.stock_uom],
-					),
+					description: __("One {0} equals {1} {2}.", [uom, factor, stockUOM]),
 				},
 				{
 					fieldtype: "Float",
 					fieldname: "loose_stock_qty",
 					label: __("Loose Stock Qty"),
 					default: stockQty - Math.floor(stockQty / factor) * factor,
-					description: __(
-						"Enter zero or more loose {0}; one unit is {1} {0}.",
-						[resolved.stock_uom, factor],
-					),
-				},
+					description: __("Enter zero or more loose {0}; one unit is {1} {0}.", [
+						stockUOM,
+						factor,
+					]),
+				}
 			);
 		} else {
 			fields.push({
@@ -91,15 +102,18 @@ frappe.provide("stock_additional.operational_uom");
 	async function openCountDialog(frm, row) {
 		if (!row?.item_code) return;
 
+		const itemCode = row.item_code;
 		const warehouse = rowWarehouse(frm, row);
 		const resolved = validResolution(
 			responseValue(
 				await frappe.xcall("stock_additional.api.get_operational_uom", {
-					item_code: row.item_code,
+					item_code: itemCode,
 					warehouse,
-				}),
-			),
+				})
+			)
 		);
+		const isCurrent = () => row.item_code === itemCode && rowWarehouse(frm, row) === warehouse;
+		if (!isCurrent()) return;
 		let dialog;
 		const fields = dialogFields(resolved, row);
 		const updatePreview = () => setPreview(dialog, resolved);
@@ -112,9 +126,10 @@ frappe.provide("stock_additional.operational_uom");
 			fields,
 			primary_action_label: __("Update"),
 			primary_action: async () => {
+				if (!isCurrent()) return;
 				const values = dialog.get_values();
 				const args = {
-					item_code: row.item_code,
+					item_code: itemCode,
 					warehouse,
 				};
 				if (resolved.must_be_whole_number) {
@@ -125,15 +140,13 @@ frappe.provide("stock_additional.operational_uom");
 				}
 
 				const result = responseValue(
-					await frappe.xcall("stock_additional.api.get_operational_count", args),
+					await frappe.xcall("stock_additional.api.get_operational_count", args)
 				);
 				const stockQty = number(result?.stock_qty);
 				if (stockQty === null) throw new Error("Operational count response is invalid.");
+				if (!isCurrent()) return;
 
 				await frappe.model.set_value(row.doctype, row.name, { qty: stockQty });
-				if (frm.script_manager?.trigger) {
-					await frm.script_manager.trigger("qty", row.doctype, row.name);
-				}
 				dialog.hide();
 			},
 		});
@@ -148,9 +161,9 @@ frappe.provide("stock_additional.operational_uom");
 		if (!gridRow.row || gridRow.row.find?.(".operational-count-button")?.length) return;
 
 		const button = $(
-			`<button type="button" class="btn btn-xs btn-default operational-count-button">${
-				__("Enter Operational Count")
-			}</button>`,
+			`<button type="button" class="btn btn-xs btn-default operational-count-button">${__(
+				"Enter Operational Count"
+			)}</button>`
 		);
 		button.on("click", () => openCountDialog(frm, row));
 		button.appendTo(gridRow.row);

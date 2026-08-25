@@ -724,7 +724,12 @@ test("serialized selector rows keep Stock UOM and hide operational controls", ()
 	assert.equal(fixture.selector.dialog.get_value("qty"), 2);
 });
 
-function reconciliationFixture({ resolution = resolved(), countResult, countError } = {}) {
+function reconciliationFixture({
+	resolution = resolved(),
+	countResult,
+	countError,
+	dispatchQtyFromSetValue = false,
+} = {}) {
 	const context = loadOperationalUOM({ stockReconciliation: true });
 	const dialogs = [];
 	const xcalls = [];
@@ -776,10 +781,12 @@ function reconciliationFixture({ resolution = resolved(), countResult, countErro
 		return typeof countResult === "function" ? countResult(args) : countResult;
 	};
 	context.frappe.model = {
-		set_value(doctype, name, values) {
+		async set_value(doctype, name, values) {
 			setValues.push({ doctype, name, values });
 			Object.assign(row, values);
-			return Promise.resolve();
+			if (dispatchQtyFromSetValue && values.qty !== undefined) {
+				await frm.script_manager.trigger("qty", doctype, name);
+			}
 		},
 	};
 
@@ -911,6 +918,7 @@ test("Stock Reconciliation count rejection leaves the row unchanged", async () =
 test("Stock Reconciliation count writes only Stock UOM qty after success", async () => {
 	const fixture = reconciliationFixture({
 		countResult: { stock_qty: 25, display: "2 Pack + 1 Pcs (25 Pcs)" },
+		dispatchQtyFromSetValue: true,
 	});
 	await fixture.button.trigger("click");
 	fixture.dialogs[0].values.full_units = 2;
@@ -922,6 +930,78 @@ test("Stock Reconciliation count writes only Stock UOM qty after success", async
 	]);
 	assert.deepEqual(JSON.parse(JSON.stringify(fixture.triggers)), [["qty", "Stock Reconciliation Item", "ROW-1"]]);
 	assert.equal(fixture.row.qty, 25);
+});
+
+test("Stock Reconciliation count dispatches the standard qty handler once", async () => {
+	const fixture = reconciliationFixture({
+		countResult: { stock_qty: 25, display: "2 Pack + 1 Pcs (25 Pcs)" },
+		dispatchQtyFromSetValue: true,
+	});
+	await fixture.button.trigger("click");
+	fixture.dialogs[0].values.full_units = 2;
+	fixture.dialogs[0].values.loose_stock_qty = 1;
+
+	await fixture.dialogs[0].options.primary_action();
+	assert.deepEqual(JSON.parse(JSON.stringify(fixture.triggers)), [["qty", "Stock Reconciliation Item", "ROW-1"]]);
+});
+
+test("Stock Reconciliation ignores a stale Warehouse while count is pending", async () => {
+	let resolveCount;
+	const fixture = reconciliationFixture({
+		countResult: new Promise((resolve) => {
+			resolveCount = resolve;
+		}),
+	});
+	await fixture.button.trigger("click");
+	fixture.dialogs[0].values.full_units = 2;
+	fixture.dialogs[0].values.loose_stock_qty = 1;
+	const primary = fixture.dialogs[0].options.primary_action();
+	fixture.row.warehouse = "Other Warehouse - C";
+	resolveCount({ stock_qty: 25, display: "2 Pack + 1 Pcs (25 Pcs)" });
+	await primary;
+
+	assert.deepEqual(fixture.setValues, []);
+	assert.equal(fixture.row.qty, 7);
+});
+
+test("Stock Reconciliation ignores a stale Item while count is pending", async () => {
+	let resolveCount;
+	const fixture = reconciliationFixture({
+		countResult: new Promise((resolve) => {
+			resolveCount = resolve;
+		}),
+	});
+	await fixture.button.trigger("click");
+	fixture.dialogs[0].values.full_units = 2;
+	fixture.dialogs[0].values.loose_stock_qty = 1;
+	const primary = fixture.dialogs[0].options.primary_action();
+	fixture.row.item_code = "OTHER-ITEM";
+	resolveCount({ stock_qty: 25, display: "2 Pack + 1 Pcs (25 Pcs)" });
+	await primary;
+
+	assert.deepEqual(fixture.setValues, []);
+	assert.equal(fixture.row.qty, 7);
+});
+
+test("Stock Reconciliation escapes UOM names in dialog descriptions", async () => {
+	const escapeHtml = (value) =>
+		String(value).replace(/[&<>"']/g, (character) =>
+			({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[character],
+		);
+	const fixture = reconciliationFixture({
+		resolution: resolved({
+			uom: "Pack <img src=x onerror=alert(1)>",
+			stock_uom: "Pcs <svg onload=alert(2)>",
+		}),
+		countResult: { stock_qty: 25, display: "safe" },
+	});
+	fixture.context.frappe.utils = { escape_html: escapeHtml };
+	await fixture.button.trigger("click");
+
+	const descriptions = fixture.dialogs[0].fields.map((field) => field.description || "").join(" ");
+	assert.doesNotMatch(descriptions, /<img|<svg/);
+	assert.match(descriptions, /&lt;img/);
+	assert.match(descriptions, /&lt;svg/);
 });
 
 test("new transaction rows are eligible only when unlinked and unserialized", () => {
