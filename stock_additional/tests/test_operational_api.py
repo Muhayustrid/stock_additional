@@ -62,6 +62,11 @@ class TestOperationalAPI(unittest.TestCase):
 			with self.assertRaises(frappe.ValidationError):
 				get_operational_count("ITEM-1", "Stores - C")
 
+	def test_get_operational_count_rejects_invalid_loose_quantity(self):
+		with patch("stock_additional.api._get_permission_checked_resolution", return_value=resolved()):
+			with self.assertRaises(frappe.ValidationError):
+				get_operational_count("ITEM-1", "Stores - C", full_units=2, loose_stock_qty=12)
+
 	def test_methods_are_get_only_and_keep_public_signatures(self):
 		self.assertEqual(list(inspect.signature(get_operational_uom).parameters), ["item_code", "warehouse"])
 		self.assertEqual(

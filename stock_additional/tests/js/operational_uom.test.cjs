@@ -136,11 +136,13 @@ test("Batch refresh renders only the latest response and escapes display text", 
 function loadOperationalUOM({
 	scannerClass,
 	selectorClass,
+	stockReconciliation = false,
 	pointOfSale = false,
 	pointOfSalePage,
 	posController,
 	posItemSelector,
 } = {}) {
+	const formHandlers = {};
 	const context = {
 		console,
 		Map,
@@ -162,6 +164,15 @@ function loadOperationalUOM({
 			return target;
 		},
 	};
+	if (stockReconciliation) {
+		context.frappe.ui = {
+			form: {
+				on(doctype, events) {
+					formHandlers[doctype] = events;
+				},
+			},
+		};
+	}
 	context.erpnext = { utils: {} };
 	if (scannerClass) {
 		context.erpnext.utils.BarcodeScanner = scannerClass;
@@ -180,11 +191,13 @@ function loadOperationalUOM({
 	vm.createContext(context);
 	const filenames = ["core.js", "scanner.js", "transaction.js"];
 	if (selectorClass) filenames.push("selector.js");
+	if (stockReconciliation) filenames.push("stock_reconciliation.js");
 	if (pointOfSale) filenames.push("point_of_sale.js");
 	for (const filename of filenames) {
 		const source = fs.readFileSync(path.join(ASSET_ROOT, filename), "utf8");
 		vm.runInContext(source, context, { filename });
 	}
+	context.__formHandlers = formHandlers;
 	return context;
 }
 
@@ -709,6 +722,206 @@ test("serialized selector rows keep Stock UOM and hide operational controls", ()
 	assert.equal(fields.some((field) => field.fieldname === "operational_uom"), false);
 	assert.equal(fields.some((field) => field.fieldname === "stock_qty_equivalent"), false);
 	assert.equal(fixture.selector.dialog.get_value("qty"), 2);
+});
+
+function reconciliationFixture({ resolution = resolved(), countResult, countError } = {}) {
+	const context = loadOperationalUOM({ stockReconciliation: true });
+	const dialogs = [];
+	const xcalls = [];
+	const setValues = [];
+	const triggers = [];
+	context.__ = (text, values = []) =>
+		String(text).replace(/\{(\d+)\}/g, (_match, index) => String(values[index] ?? ""));
+
+	class Dialog {
+		constructor(options) {
+			this.options = options;
+			this.fields = options.fields;
+			this.values = {};
+			this.fields_dict = {};
+			for (const field of this.fields) {
+				this.fields_dict[field.fieldname] = { df: field };
+				if (field.default !== undefined) this.values[field.fieldname] = field.default;
+			}
+			dialogs.push(this);
+		}
+
+		show() {
+			this.visible = true;
+		}
+
+		hide() {
+			this.visible = false;
+		}
+
+		get_value(fieldname) {
+			return this.values[fieldname];
+		}
+
+		get_values() {
+			return { ...this.values };
+		}
+
+		set_value(fieldname, value) {
+			this.values[fieldname] = value;
+			return Promise.resolve(value);
+		}
+	}
+
+	context.frappe.ui.Dialog = Dialog;
+	context.frappe.xcall = async (method, args) => {
+		xcalls.push({ method, args });
+		if (method.endsWith("get_operational_uom")) return resolution;
+		if (countError) throw countError;
+		return typeof countResult === "function" ? countResult(args) : countResult;
+	};
+	context.frappe.model = {
+		set_value(doctype, name, values) {
+			setValues.push({ doctype, name, values });
+			Object.assign(row, values);
+			return Promise.resolve();
+		},
+	};
+
+	const wrapper = {
+		handlers: {},
+		on(event, handler) {
+			(this.handlers[event] ||= []).push(handler);
+			return this;
+		},
+		trigger(event, ...args) {
+			return Promise.all((this.handlers[event] || []).map((handler) => handler({}, ...args)));
+		},
+	};
+	context.$ = (value) => {
+		if (value === wrapper) return wrapper;
+		const button = {
+			markup: value,
+			handlers: {},
+			on(event, handler) {
+				this.handlers[event] = handler;
+				return this;
+			},
+			appendTo(target) {
+				target.appended ||= [];
+				target.appended.push(this);
+				return this;
+			},
+			trigger(event) {
+				return this.handlers[event]?.();
+			},
+		};
+		return button;
+	};
+
+	const row = {
+		name: "ROW-1",
+		doctype: "Stock Reconciliation Item",
+		item_code: "ITEM-1",
+		warehouse: "Stores - C",
+		qty: 7,
+		docstatus: 0,
+	};
+	const rowWrapper = {
+		appended: [],
+		append(button) {
+			this.appended.push(button);
+			return this;
+		},
+		find() {
+			return { length: this.appended.length };
+		},
+	};
+	const gridRow = {
+		doc: row,
+		row: rowWrapper,
+		grid: { is_editable: () => true },
+	};
+	const frm = {
+		doc: { doctype: "Stock Reconciliation", docstatus: 0, items: [row] },
+		wrapper,
+		is_new: () => false,
+		script_manager: {
+			trigger: async (...args) => {
+				triggers.push(args);
+			},
+		},
+	};
+	const refresh = context.__formHandlers["Stock Reconciliation"].refresh;
+	refresh(frm);
+	wrapper.trigger("grid-row-render", gridRow);
+
+	return {
+		context,
+		dialogs,
+		frm,
+		gridRow,
+		row,
+		setValues,
+		xcalls,
+		triggers,
+		button: rowWrapper.appended[0],
+	};
+}
+
+test("Stock Reconciliation fractional count dialog has operational and read-only stock fields", async () => {
+	const fixture = reconciliationFixture({
+		resolution: resolved({ must_be_whole_number: false }),
+		countResult: { stock_qty: 2.5, display: "2.500 Pack (2.5 Pcs)" },
+	});
+	await fixture.button.trigger("click");
+
+	assert.match(fixture.button.markup, /Enter Operational Count/);
+	assert.deepEqual(JSON.parse(JSON.stringify(fixture.dialogs[0].fields.map((field) => field.fieldname))), [
+		"operational_qty",
+		"stock_qty",
+	]);
+	assert.equal(fixture.dialogs[0].fields.find((field) => field.fieldname === "stock_qty").read_only, 1);
+});
+
+test("Stock Reconciliation whole-unit count dialog has full and loose fields", async () => {
+	const fixture = reconciliationFixture({
+		resolution: resolved({ must_be_whole_number: true }),
+		countResult: { stock_qty: 25, display: "2 Pack + 1 Pcs (25 Pcs)" },
+	});
+	await fixture.button.trigger("click");
+
+	assert.deepEqual(JSON.parse(JSON.stringify(fixture.dialogs[0].fields.map((field) => field.fieldname))), [
+		"full_units",
+		"loose_stock_qty",
+		"stock_qty",
+	]);
+	assert.equal(fixture.dialogs[0].fields.find((field) => field.fieldname === "stock_qty").read_only, 1);
+	assert.match(fixture.dialogs[0].fields.find((field) => field.fieldname === "loose_stock_qty").description, /12/);
+});
+
+test("Stock Reconciliation count rejection leaves the row unchanged", async () => {
+	const fixture = reconciliationFixture({
+		countError: new Error("invalid loose quantity"),
+	});
+	await fixture.button.trigger("click");
+	fixture.dialogs[0].values.full_units = 2;
+	fixture.dialogs[0].values.loose_stock_qty = 12;
+
+	await assert.rejects(fixture.dialogs[0].options.primary_action(), /invalid loose quantity/);
+	assert.deepEqual(fixture.setValues, []);
+	assert.equal(fixture.row.qty, 7);
+});
+
+test("Stock Reconciliation count writes only Stock UOM qty after success", async () => {
+	const fixture = reconciliationFixture({
+		countResult: { stock_qty: 25, display: "2 Pack + 1 Pcs (25 Pcs)" },
+	});
+	await fixture.button.trigger("click");
+	fixture.dialogs[0].values.full_units = 2;
+	fixture.dialogs[0].values.loose_stock_qty = 1;
+
+	await fixture.dialogs[0].options.primary_action();
+	assert.deepEqual(JSON.parse(JSON.stringify(fixture.setValues)), [
+		{ doctype: "Stock Reconciliation Item", name: "ROW-1", values: { qty: 25 } },
+	]);
+	assert.deepEqual(JSON.parse(JSON.stringify(fixture.triggers)), [["qty", "Stock Reconciliation Item", "ROW-1"]]);
+	assert.equal(fixture.row.qty, 25);
 });
 
 test("new transaction rows are eligible only when unlinked and unserialized", () => {

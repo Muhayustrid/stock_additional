@@ -32,6 +32,24 @@ class TestERPNextSourceContracts(IntegrationTestCase):
 			selector_text.index(methods[3]),
 		)
 
+	def test_stock_reconciliation_adapter_pins_core_quantity_paths(self):
+		reconciliation = (
+			Path(erpnext.__file__).parent / "stock/doctype/stock_reconciliation/stock_reconciliation.js"
+		)
+		reconciliation_text = reconciliation.read_text()
+		for source in (
+			"set_valuation_rate_and_qty: function (frm, cdt, cdn)",
+			"set_amount_quantity: function (doc, cdt, cdn)",
+			'erpnext.utils.pick_serial_and_batch_bundle(frm, cdt, cdn, "Inward")',
+		):
+			self.assertIn(source, reconciliation_text, f"SOURCE CONTRACT: missing {source}")
+
+		item_definition = (
+			Path(erpnext.__file__).parent
+			/ "stock/doctype/stock_reconciliation_item/stock_reconciliation_item.json"
+		)
+		self.assertIn('"fieldname": "qty"', item_definition.read_text())
+
 	def test_batch_adapters_pin_core_sources(self):
 		batch_js = Path(erpnext.__file__).parent / "stock/doctype/batch/batch.js"
 		batch_js_text = batch_js.read_text()

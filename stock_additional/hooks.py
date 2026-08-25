@@ -61,6 +61,12 @@ doctype_js["Batch"] = [
 	"public/js/operational_uom/core.js",
 	"public/js/operational_uom/batch.js",
 ]
+doctype_js["Stock Reconciliation"] = [
+	"public/js/operational_uom/core.js",
+	"public/js/operational_uom/scanner.js",
+	"public/js/operational_uom/selector.js",
+	"public/js/operational_uom/stock_reconciliation.js",
+]
 
 page_js = {
 	"point-of-sale": [
