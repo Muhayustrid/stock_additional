@@ -6,6 +6,37 @@ from frappe.tests import IntegrationTestCase
 
 
 class TestERPNextSourceContracts(IntegrationTestCase):
+	def test_operational_stock_balance_pins_installed_core_report_shape(self):
+		adapter = (
+			Path(__file__).parents[1]
+			/ "stock_additional/report/operational_stock_balance/operational_stock_balance.py"
+		)
+		self.assertTrue(adapter.is_file(), "SOURCE CONTRACT: missing Operational Stock Balance adapter")
+		adapter_text = adapter.read_text()
+		self.assertIn(
+			"from erpnext.stock.report.stock_balance.stock_balance import execute as core_execute",
+			adapter_text,
+		)
+
+		core = Path(erpnext.__file__).parent / "stock/report/stock_balance/stock_balance.py"
+		core_text = core.read_text()
+		self.assertIn("def execute(filters: StockBalanceFilter | None = None):", core_text)
+		self.assertIn("return self.columns, self.data", core_text)
+		for fieldname in (
+			"item_code",
+			"warehouse",
+			"stock_uom",
+			"opening_qty",
+			"in_qty",
+			"out_qty",
+			"bal_qty",
+		):
+			self.assertIn(
+				f'"fieldname": "{fieldname}"',
+				core_text,
+				f"SOURCE CONTRACT: installed Stock Balance missing {fieldname}",
+			)
+
 	def test_selector_adapter_pins_core_methods_and_bundle_call(self):
 		selector = Path(erpnext.__file__).parent / "public/js/utils/serial_no_batch_selector.js"
 		selector_text = selector.read_text()
