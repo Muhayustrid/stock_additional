@@ -1,8 +1,8 @@
 # Operational UOM Project State
 
 **Last updated:** 2026-08-25
-**Status:** Tasks 1–9 of 12 are complete and independently reviewed. Stock Reconciliation can count in Operational UOM while writing only standard Stock UOM quantity.
-**Resume here:** Continue the canonical SDD loop with Task 10 after the Task 9 checkpoint commit.
+**Status:** Tasks 1–10 of 12 are complete and independently reviewed. The app-owned Operational Stock Balance preserves core report values and adds bounded Operational UOM enrichment.
+**Resume here:** Continue the canonical SDD loop with Task 11 after the Task 10 checkpoint commit.
 
 This file is the active checkpoint for `stock_additional`. Read `AGENTS.md`, then `CLAUDE.md`, then
 this file before work starts. Git, installed source, executable tests, and site data override this
@@ -78,11 +78,13 @@ Batch selection, Stock Reconciliation, and app-owned stock balance reports.
 - Task 9 complete: `0048a9a` adds the Stock Reconciliation operational-count dialog;
   `163c3ef` removes duplicate qty dispatch, guards Item/Warehouse races, and escapes UOM labels.
   Scoped re-review passed all three findings with no new breakage.
+- Task 10 complete: `2982bfc` adds Operational Stock Balance; `6cca443` strips forbidden core
+  alternate-UOM flags without mutating caller filters. Scoped re-review passed.
 - Installed Frappe required two minimal additions omitted by the plan snippet: the conventional
   child controller module and `"doctype": "Custom Field"` on the new fixture record.
 - The plan-specific SDD ledger records the complete task/interface conflict table and all autonomous
   rulings at `.superpowers/sdd/2026-08-24-operational-uom/progress.md`.
-- Tasks 10–12 remain and must continue serially with a fresh implementer and independent review per
+- Tasks 11–12 remain and must continue serially with a fresh implementer and independent review per
   task.
 
 ## Verification evidence
@@ -201,6 +203,17 @@ Task 9 verification:
   names are escaped in HTML-rendered descriptions.
 - Live Desk smoke remains part of Task 12's acceptance matrix.
 
+Task 10 verification:
+
+- Initial RED failed 4 missing report/package tests and 1 installed-core contract; GREEN passed
+  report 4, source contracts 8, quantity helpers 22, and resolver 15, plus Ruff and JS syntax.
+- Fix-round RED passed 4 and failed the expected forbidden-filter regression; GREEN passed report
+  5/5 plus scoped Ruff and diff checks.
+- Tests prove all core columns/row values remain equal, compatibility fails on a missing consumed
+  field, 100 rows use one bulk resolver call, and direct callers cannot activate core alternate-UOM
+  flags or have their filter object mutated.
+- Report migration and live Desk comparison remain in Task 12.
+
 ## Open problems and decisions
 
 - The legacy hook text in `AGENTS.md` still describes one fixture; the approved Operational UOM
@@ -213,15 +226,17 @@ Task 9 verification:
   core-contract rulings in the ledger.
 - Task 9's browser suite does not yet pin the scanner context/result specifically for Stock
   Reconciliation; the final review must triage this deferred minor.
+- Task 10's JS metadata test checks filter-name substrings rather than parsing exact types/defaults;
+  the final review must triage this deferred minor.
 - Backup and migration authorization applies only to `stock-fresh.localhost`. Production/operator
   migrate, deploy, push, merge, publish, and business-data changes remain unauthorized.
 
 ## Next actions
 
-1. Commit this durable Task 9 checkpoint and generate the Task 10 brief.
-2. Add RED Operational Stock Balance report compatibility, preservation, and bulk-query tests.
+1. Commit this durable Task 10 checkpoint and generate the Task 11 brief.
+2. Add RED Operational Batch Balance compatibility, preservation, and bulk-query tests.
 3. Implement the app-owned report adapter without changing standard ERPNext report values.
-4. Run Task 10 focused checks; commit, package, and independently review Task 10.
+4. Run Task 11 focused checks; commit, package, and independently review Task 11.
 
 ## Checkpoint maintenance
 
