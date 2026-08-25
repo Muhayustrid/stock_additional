@@ -1,8 +1,8 @@
 # Operational UOM Project State
 
 **Last updated:** 2026-08-25
-**Status:** Tasks 1–7 of 12 are complete and independently reviewed. Batch form balances now expose read-only global and warehouse Operational UOM values.
-**Resume here:** Continue the canonical SDD loop with Task 8 after the Task 7 checkpoint commit.
+**Status:** Tasks 1–8 of 12 are complete and independently reviewed. The Serial and Batch Selector accepts Operational UOM input while preserving Stock UOM bundle quantities.
+**Resume here:** Continue the canonical SDD loop with Task 9 after the Task 8 checkpoint commit.
 
 This file is the active checkpoint for `stock_additional`. Read `AGENTS.md`, then `CLAUDE.md`, then
 this file before work starts. Git, installed source, executable tests, and site data override this
@@ -72,11 +72,14 @@ Batch selection, Stock Reconciliation, and app-owned stock balance reports.
   explicit intent ownership invocation- and row-safe. Round-5 scoped review passed cleanly.
 - Task 7 complete: `cbc5e32` adds the Batch endpoint/dashboard; `b06553b` fixes GET dispatch,
   refresh races, and installed row-shape contracts. Scoped review passed.
+- Task 8 complete: `7bf191c` adds Operational UOM selector input and availability display;
+  `7858aa2` closes resolver, quantity, dialog-update, rejected-row, and stale auto-fetch races.
+  Scoped re-review passed all five findings with no new breakage.
 - Installed Frappe required two minimal additions omitted by the plan snippet: the conventional
   child controller module and `"doctype": "Custom Field"` on the new fixture record.
 - The plan-specific SDD ledger records the complete task/interface conflict table and all autonomous
   rulings at `.superpowers/sdd/2026-08-24-operational-uom/progress.md`.
-- Tasks 8–12 remain and must continue serially with a fresh implementer and independent review per
+- Tasks 9–12 remain and must continue serially with a fresh implementer and independent review per
   task.
 
 ## Verification evidence
@@ -171,6 +174,19 @@ Task 7 verification:
   zero omission, exact bulk pairs, GET dispatch, reversed-refresh stale suppression, and escaping.
 - Two-form WeakMap isolation remains a deferred test-coverage minor in the SDD ledger.
 
+Task 8 verification:
+
+- Initial RED failed 3 selector tests on the missing adapter; initial GREEN passed Node 41/41,
+  hooks 11, source contracts 6, and scanner 20, plus syntax, ESLint, Ruff, and diff checks.
+- Fix-round RED passed 41 and failed the expected 6 new regressions; GREEN passed Node 47/47,
+  JavaScript syntax, ESLint, Ruff, diff checks, and the mounted-bench hook module.
+- Tests now prove resolver errors and malformed responses block submission, operational quantities
+  must be positive, deferred dialog updates finish before confirmation, rejected rows use
+  `rejected_qty`, and reverse callback completion cannot replace current-Warehouse entries.
+- The fix-round container checkout exposed only the base app rather than this worktree, so its
+  missing source-contract module and Item Warehouse UOM controller were recorded as environment
+  mismatches. Task 12 must rerun the full worktree suite using the required `PYTHONPATH` contract.
+
 ## Open problems and decisions
 
 - The legacy hook text in `AGENTS.md` still describes one fixture; the approved Operational UOM
@@ -186,10 +202,10 @@ Task 7 verification:
 
 ## Next actions
 
-1. Commit this durable Task 7 checkpoint and generate the Task 8 brief.
-2. Add RED selector conversion/availability tests while preserving Stock UOM entries and bundle args.
-3. Implement minimal prototype controls/display wrappers and register selector after scanner.
-4. Run Node/source/hook checks; commit, package, and independently review Task 8.
+1. Commit this durable Task 8 checkpoint and generate the Task 9 brief.
+2. Add RED Stock Reconciliation operational-count dialog and failure-before-mutation tests.
+3. Implement the minimal count adapter while preserving Stock UOM `qty` writes.
+4. Run Task 9 focused checks; commit, package, and independently review Task 9.
 
 ## Checkpoint maintenance
 
