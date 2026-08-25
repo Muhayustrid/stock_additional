@@ -25,6 +25,11 @@ frappe.provide("stock_additional.operational_uom");
 		"delivery_note_item",
 	];
 	const installedForms = new WeakSet();
+	// Rows whose wrapped item_code handler is still awaiting its original core
+	// handler. Core controllers apply server details (including the stock UOM)
+	// through frappe.model.set_value during that window, which re-triggers the
+	// wrapped uom handler; that programmatic commit is not a manual user edit.
+	const serverDetailRows = new Set();
 
 	state.automaticRows ??= new Map();
 	state.explicitRows ??= new Map();
@@ -144,6 +149,11 @@ frappe.provide("stock_additional.operational_uom");
 		}
 
 		const physicalQty = currentStockQty(row, frm, preserved);
+		if (physicalQty !== 0 && !physicalQuantityIsRepresentable(physicalQty, factor)) {
+			throw new Error(
+				"Physical quantity cannot be represented at the configured quantity precision.",
+			);
+		}
 		const fieldname = physicalField(row, frm);
 		const values = {
 			uom: resolved.uom,
@@ -195,6 +205,15 @@ frappe.provide("stock_additional.operational_uom");
 		const value = Number(frappe.get_precision?.("Stock Entry Detail", "qty"));
 		if (Number.isFinite(value)) return value;
 		return Number(frappe.boot?.sysdefaults?.float_precision) || 3;
+	}
+
+	function physicalQuantityIsRepresentable(physicalQty, factor) {
+		const digits = precision();
+		const operationalQty = physicalQty / factor;
+		const roundedQty = Number(operationalQty.toFixed(digits));
+		const reconstructed = roundedQty * factor;
+		const tolerance = Number.EPSILON * Math.max(1, Math.abs(physicalQty), Math.abs(reconstructed)) * 8;
+		return Math.abs(reconstructed - physicalQty) <= tolerance;
 	}
 
 	function formatNumber(value, alwaysShowDecimals) {
@@ -260,6 +279,22 @@ frappe.provide("stock_additional.operational_uom");
 		return typeof frappe.after_server_call === "function" ? frappe.after_server_call() : undefined;
 	}
 
+	async function awaitServerQuiescence() {
+		// Core Stock Entry controllers apply server details through fire-and-forget
+		// frappe.model.set_value chains that register their own server round-trips
+		// (uom details, incoming rate) a few microtasks after the item_code
+		// response settles. Wait for the request counter to stay at zero across a
+		// macrotask so the row holds its final server values before it is read.
+		for (let attempt = 0; attempt < 20; attempt++) {
+			if (frappe.request?.ajax_count) {
+				await afterServerCall();
+				continue;
+			}
+			await new Promise((resolve) => setTimeout(resolve, 0));
+			if (!frappe.request?.ajax_count) return;
+		}
+	}
+
 	function installTransactionAdapter(frm) {
 		if (!frm || installedForms.has(frm)) return frm;
 		installedForms.add(frm);
@@ -273,8 +308,18 @@ frappe.provide("stock_additional.operational_uom");
 					field === "warehouse" || field === "s_warehouse" || field === "t_warehouse"
 						? currentStockQty(beforeRow, frm)
 						: undefined;
-				return (async () => {
-					const result = original?.apply(this, args);
+			return (async () => {
+				const result = original?.apply(this, args);
+				// Core item_code handlers apply server details (including the stock
+				// UOM) through fire-and-forget frappe.model.set_value calls whose
+				// script triggers — including the core uom handler's own server
+				// round-trip — settle only after the original resolves. Hold the
+				// guard until this handler's own operational application has
+				// finished, so those programmatic commits never mark the row
+				// explicit; a genuine later user edit still does.
+				const guardRow = field === "item_code" ? beforeRow?.name : undefined;
+				if (guardRow) serverDetailRows.add(guardRow);
+				try {
 					await result;
 					await afterServerCall();
 					const row = rowFromArgs(frm, args) || beforeRow;
@@ -287,7 +332,10 @@ frappe.provide("stock_additional.operational_uom");
 							state.markExplicit(row);
 							return result;
 						}
-						if (!state.explicitRows.has(row.name)) await applyDefault(frm, row);
+						if (!state.explicitRows.has(row.name)) {
+							await awaitServerQuiescence();
+							await applyDefault(frm, row);
+						}
 					} else if (
 						field === "warehouse" ||
 						field === "s_warehouse" ||
@@ -295,11 +343,15 @@ frappe.provide("stock_additional.operational_uom");
 					) {
 						await handleWarehouseChange(frm, row, preserved);
 					} else if (!state.applyingRows.has(row.name)) {
+						if (row.name && serverDetailRows.has(row.name)) return result;
 						state.automaticRows.delete(row.name);
 						if (row.uom) state.markExplicit(row);
 					}
 					return result;
-				})();
+				} finally {
+					if (guardRow) serverDetailRows.delete(guardRow);
+				}
+			})();
 			};
 		}
 
@@ -310,6 +362,7 @@ frappe.provide("stock_additional.operational_uom");
 		SOURCE_FIELDS,
 		shouldApply,
 		rowWarehouse,
+		physicalQuantityIsRepresentable,
 		applyDefault,
 		handleWarehouseChange,
 		markExplicit: state.markExplicit,

@@ -287,6 +287,7 @@ Use this public type and resolution order:
 from dataclasses import dataclass
 from typing import Literal
 
+
 @dataclass(frozen=True)
 class ResolvedOperationalUOM:
 	item_code: str
@@ -296,6 +297,7 @@ class ResolvedOperationalUOM:
 	conversion_factor: float
 	source: Literal["warehouse", "item", "stock"]
 	must_be_whole_number: bool
+
 
 def resolve_operational_uom(
 	item_code: str,
@@ -436,6 +438,7 @@ Use these exact signatures:
 @frappe.whitelist(methods=["GET"])
 def get_operational_uom(item_code: str, warehouse: str | None = None) -> dict:
 	return asdict(_get_permission_checked_resolution(item_code, warehouse))
+
 
 @frappe.whitelist(methods=["GET"])
 def get_operational_count(
@@ -897,12 +900,15 @@ Use this signature:
 def get_operational_batch_balance(batch_no: str) -> dict:
 	batch = frappe.get_doc("Batch", batch_no)
 	batch.check_permission("read")
-	warehouse_rows = get_batch_qty(
-		batch_no=batch.name,
-		item_code=batch.item,
-		consider_negative_batches=True,
-		ignore_reserved_stock=True,
-	) or []
+	warehouse_rows = (
+		get_batch_qty(
+			batch_no=batch.name,
+			item_code=batch.item,
+			consider_negative_batches=True,
+			ignore_reserved_stock=True,
+		)
+		or []
+	)
 ```
 
 Use `batch.batch_qty` for total Stock Qty. Resolve total with `warehouse=None`. Resolve distinct warehouse pairs in one bulk call.
@@ -1331,28 +1337,40 @@ self.assertEqual(
 	set(TRANSACTION_DOCTYPES) | {"Batch", "Stock Reconciliation"},
 )
 for doctype in TRANSACTION_DOCTYPES:
-	self.assertEqual(hooks.doctype_js[doctype], [
+	self.assertEqual(
+		hooks.doctype_js[doctype],
+		[
+			"public/js/operational_uom/core.js",
+			"public/js/operational_uom/transaction.js",
+			"public/js/operational_uom/scanner.js",
+			"public/js/operational_uom/selector.js",
+		],
+	)
+self.assertEqual(
+	hooks.doctype_js["Batch"],
+	[
 		"public/js/operational_uom/core.js",
-		"public/js/operational_uom/transaction.js",
+		"public/js/operational_uom/batch.js",
+	],
+)
+self.assertEqual(
+	hooks.doctype_js["Stock Reconciliation"],
+	[
+		"public/js/operational_uom/core.js",
 		"public/js/operational_uom/scanner.js",
 		"public/js/operational_uom/selector.js",
-	])
-self.assertEqual(hooks.doctype_js["Batch"], [
-	"public/js/operational_uom/core.js",
-	"public/js/operational_uom/batch.js",
-])
-self.assertEqual(hooks.doctype_js["Stock Reconciliation"], [
-	"public/js/operational_uom/core.js",
-	"public/js/operational_uom/scanner.js",
-	"public/js/operational_uom/selector.js",
-	"public/js/operational_uom/stock_reconciliation.js",
-])
-self.assertEqual(hooks.page_js, {
-	"point-of-sale": [
-		"public/js/operational_uom/core.js",
-		"public/js/operational_uom/point_of_sale.js",
+		"public/js/operational_uom/stock_reconciliation.js",
 	],
-})
+)
+self.assertEqual(
+	hooks.page_js,
+	{
+		"point-of-sale": [
+			"public/js/operational_uom/core.js",
+			"public/js/operational_uom/point_of_sale.js",
+		],
+	},
+)
 ```
 
 - [ ] **Step 2: Run preflight tests and verify RED**

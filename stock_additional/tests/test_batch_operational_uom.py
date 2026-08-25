@@ -2,6 +2,7 @@ from unittest.mock import patch
 
 import frappe
 from frappe.tests import IntegrationTestCase
+from frappe.utils.number_format import NumberFormat
 
 from stock_additional.tests import fixtures
 from stock_additional.uom import ResolvedOperationalUOM
@@ -87,6 +88,11 @@ class TestOperationalBatchBalance(IntegrationTestCase):
 			patch(
 				"stock_additional.batch.resolve_operational_uom", return_value=global_resolution
 			) as resolve_total,
+			patch("stock_additional.quantities.frappe.get_precision", return_value=3),
+			patch(
+				"frappe.utils.data.get_number_format",
+				return_value=NumberFormat.from_string("#,###.##"),
+			),
 		):
 			resolve_bulk.return_value = {
 				(self.item.name, self.warehouse_a): box_resolution,
@@ -167,6 +173,11 @@ class TestOperationalBatchBalance(IntegrationTestCase):
 			patch("stock_additional.batch.resolve_operational_uoms") as resolve_bulk,
 			patch.object(frappe.db, "set_value", side_effect=AssertionError("endpoint wrote data")),
 			patch.object(frappe.db, "commit", side_effect=AssertionError("endpoint committed data")),
+			patch("stock_additional.quantities.frappe.get_precision", return_value=3),
+			patch(
+				"frappe.utils.data.get_number_format",
+				return_value=NumberFormat.from_string("#,###.##"),
+			),
 		):
 			get_qty.side_effect = lambda **kwargs: events.append("get_batch_qty") or []
 			resolve_total.side_effect = lambda *args: events.append("resolve_total") or global_resolution

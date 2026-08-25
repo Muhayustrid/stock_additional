@@ -567,10 +567,75 @@ frappe.provide("stock_additional.operational_uom");
 		Object.defineProperty(prototype, selectorAdapterMarker, { value: true });
 	}
 
+	function patchSelectorConstructor() {
+		const Original = globalThis.erpnext?.SerialBatchPackageSelector;
+		if (!Original || Original[selectorAdapterMarker]) return;
+		const Wrapped = function (frm, item, callback, ...args) {
+			const wrappedCallback = (r) => {
+					if (r && typeof r.total_qty === "number" && item?.item_code) {
+					const factor = Number(item.conversion_factor) || 1;
+					if (item.uom && item.stock_uom && item.uom !== item.stock_uom && factor !== 1 && factor > 0) {
+						const stockTotal = Math.abs(r.total_qty);
+						const operationalTotal = stockTotal / factor;
+						const signedOperational = r.total_qty < 0 ? -operationalTotal : operationalTotal;
+						r = { ...r, total_qty: signedOperational };
+					}
+				}
+				return callback?.(r);
+			};
+			return new Original(frm, item, wrappedCallback, ...args);
+		};
+		Wrapped.prototype = Original.prototype;
+		Object.setPrototypeOf(Wrapped, Original);
+		Object.defineProperty(Wrapped, selectorAdapterMarker, { value: true });
+		globalThis.erpnext.SerialBatchPackageSelector = Wrapped;
+	}
+
+	function patchShowSelector() {
+		const original = globalThis.erpnext?.show_serial_batch_selector;
+		if (!original || original[selectorAdapterMarker]) return;
+		globalThis.erpnext.show_serial_batch_selector = function (
+			frm,
+			item_row,
+			callback,
+			on_close,
+			show_dialog
+		) {
+			const wrappedCallback = (r) => {
+					if (r && typeof r.total_qty === "number" && item_row?.item_code) {
+					const factor = Number(item_row.conversion_factor) || 1;
+					if (
+						item_row.uom &&
+						item_row.stock_uom &&
+						item_row.uom !== item_row.stock_uom &&
+						factor !== 1 &&
+						factor > 0
+					) {
+						const stockTotal = Math.abs(r.total_qty);
+						const operationalTotal = stockTotal / factor;
+						const signedOperational =
+							r.total_qty < 0 ? -operationalTotal : operationalTotal;
+						// ponytail: keep bundle Stock total, convert qty field to operational
+						r = { ...r, total_qty: signedOperational };
+					}
+				}
+				return callback?.(r);
+			};
+			return original.call(this, frm, item_row, wrappedCallback, on_close, show_dialog);
+		};
+		Object.defineProperty(globalThis.erpnext.show_serial_batch_selector, selectorAdapterMarker, {
+			value: true,
+		});
+	}
+
 	state.install_selector_adapter = () => {
 		patchSelectorPrototype();
+		patchSelectorConstructor();
+		patchShowSelector();
 		return globalThis.erpnext?.SerialBatchPackageSelector;
 	};
 
 	patchSelectorPrototype();
+	patchSelectorConstructor();
+	patchShowSelector();
 })();

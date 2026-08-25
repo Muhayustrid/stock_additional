@@ -155,8 +155,7 @@ frappe.provide("stock_additional.operational_uom");
 	}
 
 	function addRowButton(frm, gridRow) {
-		const row = gridRow?.doc;
-		if (!row || frm?.doc?.docstatus > 0 || row.docstatus > 0) return;
+		if (!gridRow?.doc || frm?.doc?.docstatus > 0 || gridRow.doc.docstatus > 0) return;
 		if (gridRow.grid?.is_editable && !gridRow.grid.is_editable()) return;
 		if (!gridRow.row || gridRow.row.find?.(".operational-count-button")?.length) return;
 
@@ -165,7 +164,8 @@ frappe.provide("stock_additional.operational_uom");
 				"Enter Operational Count"
 			)}</button>`
 		);
-		button.on("click", () => openCountDialog(frm, row));
+		// ponytail: read fresh doc at click time; captured row becomes stale after grid re-render
+		button.on("click", () => openCountDialog(frm, gridRow.doc));
 		button.appendTo(gridRow.row);
 	}
 

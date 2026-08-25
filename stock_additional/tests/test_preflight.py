@@ -146,6 +146,11 @@ class TestStockPreflightAssertClean(IntegrationTestCase):
 		with self.assertRaises(frappe.ValidationError):
 			preflight.assert_clean(report, phase="staged_upgrade")
 
+	def test_report_phase_mismatch_blocks_cutover(self):
+		report = self._clean_report(phase="final")
+		with self.assertRaises(frappe.ValidationError):
+			preflight.assert_clean(report, phase="staged_upgrade")
+
 
 class TestFixtureOwnerCollection(IntegrationTestCase):
 	@patch(
@@ -436,6 +441,17 @@ class TestOperationalUOMConfigurationCollection(IntegrationTestCase):
 		self.assertEqual(invalid[0]["conversion_factor"], 0.0)
 		self.assertEqual(invalid[0]["warehouse"], "Stores - X")
 
+	def test_negative_warehouse_conversion_is_invalid(self):
+		invalid = self._collect(
+			override_items=[{"name": "ITEM-NEGATIVE", "stock_uom": "Nos"}],
+			overrides=[{"parent": "ITEM-NEGATIVE", "warehouse": "Stores - X", "uom": "Box"}],
+			conversions=[{"parent": "ITEM-NEGATIVE", "uom": "Box", "conversion_factor": -6}],
+		)
+
+		self.assertEqual(invalid[0]["reason"], "non_positive")
+		self.assertEqual(invalid[0]["conversion_factor"], -6.0)
+		self.assertEqual(invalid[0]["warehouse"], "Stores - X")
+
 
 class TestStockPreflightExecution(IntegrationTestCase):
 	def setUp(self):
@@ -469,6 +485,10 @@ class TestStockPreflightExecution(IntegrationTestCase):
 		self.assertEqual(set(report["custom_fields"]), {DEFAULT_CUSTOM_FIELD, WAREHOUSE_CUSTOM_FIELD})
 		self.assertIn("scanner_hook", report)
 		self.assertIn("legacy_references", report)
+
+	def test_unknown_phase_fails_closed(self):
+		with self.assertRaises(frappe.ValidationError):
+			preflight.run(phase="unknown")
 
 	def test_staged_upgrade_does_not_touch_unsynced_warehouse_schema(self):
 		def get_all(doctype, filters=None, fields=None, **kwargs):

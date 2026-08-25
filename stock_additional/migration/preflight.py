@@ -33,6 +33,7 @@ UNSUPPORTED_PATHS = [
 	"bakery_manufacturing.overrides.barcode_scanner.custom_scan_barcode",
 	"bakery_manufacturing.overrides.barcode_scanner.resolve_batch_uom",
 ]
+VALID_PHASES = ("staged_upgrade", "final")
 
 
 def collect_invalid_custom_uom_items(*, include_warehouse_overrides: bool = True) -> list[dict]:
@@ -358,6 +359,9 @@ def _check_signature_match() -> bool:
 
 
 def run(phase: Literal["staged_upgrade", "final"] = "final") -> dict:
+	if phase not in VALID_PHASES:
+		raise frappe.ValidationError(f"Unknown stock preflight phase: {phase}")
+
 	is_final = phase == "final"
 	invalid_items = collect_invalid_custom_uom_items(include_warehouse_overrides=is_final)
 	custom_fields = {
@@ -411,6 +415,12 @@ def run(phase: Literal["staged_upgrade", "final"] = "final") -> dict:
 
 def assert_clean(report: dict, phase: str = "final") -> None:
 	failures = []
+	if phase not in VALID_PHASES:
+		failures.append(f"Unknown stock preflight phase: {phase}")
+	elif report.get("phase") != phase:
+		failures.append(
+			f"Preflight report phase mismatch: report={report.get('phase')!r}, expected={phase!r}"
+		)
 
 	if not report.get("custom_uom_items", {}).get("ok"):
 		invalid = report.get("custom_uom_items", {}).get("invalid", [])

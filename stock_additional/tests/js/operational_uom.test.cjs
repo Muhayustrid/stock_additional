@@ -1112,9 +1112,9 @@ test("applyDefault resolves the row and sets only operational fields once", asyn
 		__islocal: true,
 		item_code: "ITEM-1",
 		warehouse: "Stores - C",
-		qty: 1,
+		qty: 12,
 		conversion_factor: 1,
-		stock_qty: 1,
+		stock_qty: 12,
 	};
 	context.frappe.xcall = async (method, args) => {
 		calls.push({ method, args });
@@ -1137,7 +1137,7 @@ test("applyDefault resolves the row and sets only operational fields once", asyn
 		{
 			doctype: "Sales Invoice Item",
 			name: "ROW-1",
-			values: { uom: "Pack", conversion_factor: 12, qty: 1 / 12 },
+			values: { uom: "Pack", conversion_factor: 12, qty: 1 },
 		},
 	]);
 	assert.equal(context.stock_additional.operational_uom.automaticRows.has("ROW-1"), true);
@@ -1253,7 +1253,7 @@ test("Stock Entry warehouse changes preserve transfer quantity", async () => {
 	assert.equal(row.transfer_qty, 48);
 });
 
-test("precision-2 defaults restore normal-row stock quantity after standard rounding", async () => {
+test("precision-2 defaults preserve representable normal-row stock quantity", async () => {
 	const context = loadOperationalUOM();
 	installFormatter(context, 2);
 	const row = {
@@ -1264,8 +1264,8 @@ test("precision-2 defaults restore normal-row stock quantity after standard roun
 		warehouse: "Stores - C",
 		uom: "Pcs",
 		conversion_factor: 1,
-		qty: 1,
-		stock_qty: 1,
+		qty: 3,
+		stock_qty: 3,
 	};
 	context.frappe.xcall = async () => resolved({ uom: "Set", conversion_factor: 6 });
 	const writes = [];
@@ -1277,9 +1277,6 @@ test("precision-2 defaults restore normal-row stock quantity after standard roun
 			if (Object.hasOwn(values, "qty")) {
 				row.qty = Number(row.qty.toFixed(context.frappe.get_precision()));
 				row.stock_qty = row.qty * row.conversion_factor;
-			} else if (Object.hasOwn(values, "stock_qty")) {
-				row.conversion_factor = row.stock_qty / row.qty;
-				row.qty = Number(row.qty.toFixed(context.frappe.get_precision()));
 			}
 		},
 	};
@@ -1289,18 +1286,52 @@ test("precision-2 defaults restore normal-row stock quantity after standard roun
 
 	assert.deepEqual(JSON.parse(JSON.stringify(writes)), [
 		{
-			values: { uom: "Set", conversion_factor: 6, qty: 1 / 6 },
+			values: { uom: "Set", conversion_factor: 6, qty: 1 / 2 },
 			applying: true,
 		},
-		{ values: { stock_qty: 1 }, applying: true },
 	]);
-	assert.equal(row.qty, 1 / 6);
-	assert.equal(row.stock_qty, 1);
+	assert.equal(row.qty, 1 / 2);
+	assert.equal(row.stock_qty, 3);
 	assert.equal(row.conversion_factor, 6);
 	assert.equal(state.explicitRows.has(row.name), false);
 });
 
-test("precision-2 defaults restore Stock Entry transfer quantity after standard rounding", async () => {
+test("precision-2 defaults fail before mutation when physical quantity is not representable", async () => {
+	const context = loadOperationalUOM();
+	installFormatter(context, 2);
+	const row = {
+		name: "ROW-PRECISION-REJECT",
+		doctype: "Sales Invoice Item",
+		__islocal: true,
+		item_code: "ITEM-1",
+		warehouse: "Stores - C",
+		uom: "Pcs",
+		conversion_factor: 1,
+		qty: 1,
+		stock_qty: 1,
+	};
+	context.frappe.xcall = async () => resolved({ uom: "Set", conversion_factor: 6 });
+	const writes = [];
+	context.frappe.model = {
+		set_value: async (_doctype, _name, values) => {
+			writes.push(values);
+			Object.assign(row, values);
+		},
+	};
+	const state = context.stock_additional.operational_uom;
+
+	await assert.rejects(
+		state.applyDefault({ doc: { doctype: "Sales Order" } }, row),
+		/Physical quantity cannot be represented at the configured quantity precision/,
+	);
+	assert.deepEqual(writes, []);
+	assert.deepEqual(
+		{ uom: row.uom, conversion_factor: row.conversion_factor, qty: row.qty, stock_qty: row.stock_qty },
+		{ uom: "Pcs", conversion_factor: 1, qty: 1, stock_qty: 1 },
+	);
+});
+
+test("precision-2 defaults preserve representable Stock Entry transfer quantity", async () => {
 	const context = loadOperationalUOM();
 	installFormatter(context, 2);
 	const row = {
@@ -1312,8 +1343,8 @@ test("precision-2 defaults restore Stock Entry transfer quantity after standard 
 		t_warehouse: "Target - C",
 		uom: "Pcs",
 		conversion_factor: 1,
-		qty: 1,
-		transfer_qty: 1,
+		qty: 3,
+		transfer_qty: 3,
 	};
 	context.frappe.xcall = async () => resolved({ uom: "Set", conversion_factor: 6 });
 	const writes = [];
@@ -1334,13 +1365,12 @@ test("precision-2 defaults restore Stock Entry transfer quantity after standard 
 
 	assert.deepEqual(JSON.parse(JSON.stringify(writes)), [
 		{
-			values: { uom: "Set", conversion_factor: 6, qty: 1 / 6 },
+			values: { uom: "Set", conversion_factor: 6, qty: 1 / 2 },
 			applying: true,
 		},
-		{ values: { transfer_qty: 1 }, applying: true },
 	]);
-	assert.equal(row.qty, 1 / 6);
-	assert.equal(row.transfer_qty, 1);
+	assert.equal(row.qty, 1 / 2);
+	assert.equal(row.transfer_qty, 3);
 	assert.equal(row.conversion_factor, 6);
 	assert.equal(state.explicitRows.has(row.name), false);
 });
@@ -1379,8 +1409,8 @@ test("item_code wrapper preserves context, waits for the server, then applies th
 		__islocal: true,
 		item_code: "ITEM-1",
 		warehouse: "Stores - C",
-		qty: 1,
-		stock_qty: 1,
+		qty: 12,
+		stock_qty: 12,
 		conversion_factor: 1,
 	};
 	const frm = { doc: { doctype: "Sales Invoice", items: [row] }, cscript: {} };
@@ -1410,6 +1440,109 @@ test("item_code wrapper preserves context, waits for the server, then applies th
 	await frm.cscript.item_code.apply(originalThis, [frm.doc, "Sales Invoice Item", "ROW-1"]);
 	assert.deepEqual(events, ["original", "after_server_call", "xcall", "set_value"]);
 	assert.equal(state.automaticRows.has("ROW-1"), true);
+});
+
+test("core server-detail uom commit during item_code application does not mark the row explicit", async () => {
+	const context = loadOperationalUOM();
+	const state = context.stock_additional.operational_uom;
+	context.frappe.get_precision = () => 3;
+	context.frappe.after_server_call = async () => {};
+	context.frappe.xcall = async () =>
+		resolved({ uom: "Box", conversion_factor: 5, stock_uom: "Nos", must_be_whole_number: false });
+	const row = {
+		name: "ROW-STOCK-ENTRY",
+		doctype: "Stock Entry Detail",
+		__islocal: true,
+		item_code: "ITEM-1",
+		s_warehouse: "Stores - C",
+		t_warehouse: "Finished Goods - C",
+		uom: "Nos",
+		conversion_factor: 1,
+		qty: 1,
+		transfer_qty: 1,
+		stock_qty: 1,
+	};
+	const frm = { doc: { doctype: "Stock Entry", items: [row] }, cscript: {} };
+	context.frappe.get_doc = (_doctype, name) => frm.doc.items.find((candidate) => candidate.name === name);
+	// Core stock_entry.js applies server details through frappe.model.set_value, and
+	// Frappe re-triggers the wrapped cscript.uom handler while the wrapped item_code
+	// handler is still awaiting its original. That programmatic commit is not a
+	// manual user edit and must not mark the row explicit.
+	context.frappe.model = {
+		set_value: (_doctype, name, values) => {
+			const target = frm.doc.items.find((candidate) => candidate.name === name);
+			Object.assign(target, values);
+			return Promise.resolve(frm.cscript.uom(frm.doc, "Stock Entry Detail", name));
+		},
+	};
+	frm.cscript.item_code = function (_doc, cdt, cdn) {
+		return context.frappe.model.set_value(cdt, cdn, {
+			uom: "Nos",
+			conversion_factor: 1,
+		});
+	};
+	frm.cscript.uom = function () {
+		return Promise.resolve();
+	};
+	state.install_transaction_adapter(frm);
+
+	await frm.cscript.item_code(frm.doc, "Stock Entry Detail", row.name);
+
+	assert.equal(state.explicitRows.has(row.name), false);
+	assert.equal(state.automaticRows.has(row.name), true);
+	assert.deepEqual(
+		{
+			uom: row.uom,
+			conversion_factor: row.conversion_factor,
+			qty: row.qty,
+			transfer_qty: row.transfer_qty,
+		},
+		{ uom: "Box", conversion_factor: 5, qty: 0.2, transfer_qty: 1 },
+	);
+
+	// Same Desk sequence with the programmatic commit arriving late: core's uom
+	// handler resolves its own server round-trip after the original item_code
+	// handler resolved, while the operational application is still in flight.
+	const lateRow = {
+		name: "ROW-STOCK-ENTRY-LATE",
+		doctype: "Stock Entry Detail",
+		__islocal: true,
+		item_code: "ITEM-1",
+		s_warehouse: "Stores - C",
+		t_warehouse: "Finished Goods - C",
+		uom: "Nos",
+		conversion_factor: 1,
+		qty: 1,
+		transfer_qty: 1,
+		stock_qty: 1,
+	};
+	frm.doc.items.push(lateRow);
+	let releaseResolver;
+	context.frappe.xcall = () => new Promise((resolve) => (releaseResolver = resolve));
+
+	const application = frm.cscript.item_code(frm.doc, "Stock Entry Detail", lateRow.name);
+	// Let the original resolve, quiescence pass, and the operational application
+	// reach its pending resolver.
+	while (!releaseResolver) await new Promise((resolve) => setTimeout(resolve, 0));
+	// Late core detail application: uom committed programmatically now.
+	lateRow.uom = "Nos";
+	await frm.cscript.uom(frm.doc, "Stock Entry Detail", lateRow.name);
+	releaseResolver(
+		resolved({ uom: "Box", conversion_factor: 5, stock_uom: "Nos", must_be_whole_number: false }),
+	);
+	await application;
+
+	assert.equal(state.explicitRows.has(lateRow.name), false);
+	assert.equal(state.automaticRows.has(lateRow.name), true);
+	assert.deepEqual(
+		{
+			uom: lateRow.uom,
+			conversion_factor: lateRow.conversion_factor,
+			qty: lateRow.qty,
+			transfer_qty: lateRow.transfer_qty,
+		},
+		{ uom: "Box", conversion_factor: 5, qty: 0.2, transfer_qty: 1 },
+	);
 });
 
 test("transaction adapter no-ops when child metadata lacks required standard fields", async () => {
@@ -1645,8 +1778,8 @@ test("POS row ownership keeps a same-item non-barcode addition non-explicit", as
 				item_code: args.item.item_code,
 				uom: args.item.uom,
 				warehouse: "Stores - C",
-				qty: 1,
-				stock_qty: 1,
+				qty: 12,
+				stock_qty: 12,
 				conversion_factor: 1,
 			};
 			rows.push(row);
@@ -1990,8 +2123,8 @@ test("applying guard keeps an automatic row automatic, while a user UOM clears i
 		__islocal: true,
 		item_code: "ITEM-1",
 		warehouse: "Stores - C",
-		qty: 1,
-		stock_qty: 1,
+		qty: 12,
+		stock_qty: 12,
 		conversion_factor: 1,
 	};
 	const frm = { doc: { doctype: "Sales Invoice", items: [row] }, cscript: {} };
@@ -2123,6 +2256,94 @@ test("scanner invocation binds barcode intent when set_barcode normalizes the va
 	assert.equal(row.uom, "Box");
 	assert.equal(state.explicitRows.has(row.name), true);
 	assert.equal(state.pendingExplicitItemCodes.has("ITEM-1"), false);
+});
+
+test("process_scan rejects a nonrepresentable enriched increment before core row mutation", async () => {
+	let context;
+	let updateTableCalls = 0;
+	let setItemCalls = 0;
+	let cleanupCalls = 0;
+	const row = {
+		name: "ROW-SCAN-PREFLIGHT",
+		doctype: "Sales Invoice Item",
+		__islocal: true,
+		item_code: null,
+		batch_no: null,
+		uom: "Nos",
+		conversion_factor: 1,
+		qty: 0,
+		stock_qty: 0,
+	};
+	const snapshot = { ...row };
+	const scanData = {
+		item_code: "ITEM-1",
+		batch_no: "BATCH-1",
+		uom: "Box",
+		conversion_factor: 12,
+		has_batch_no: 1,
+		has_serial_no: 0,
+	};
+
+	const scannerClass = class BarcodeScanner {
+		constructor({ frm }) {
+			this.frm = frm;
+			this.items_table_name = "items";
+			this.scan_barcode_field = { value: "BATCH-1", set_value() {} };
+		}
+
+		process_scan() {
+			return new Promise((resolve, reject) => {
+				this.scan_api_call(this.scan_barcode_field.value, (response) => {
+					const data = response?.message;
+					if (!data || !Object.keys(data).length) {
+						this.clean_up();
+						reject();
+						return;
+					}
+					this.update_table(data).then(resolve).catch(() => {
+						this.clean_up();
+						reject();
+					});
+				});
+			});
+		}
+
+		scan_api_call(_input, callback) {
+			callback({ message: scanData });
+		}
+
+		update_table(data) {
+			updateTableCalls += 1;
+			row.item_code = data.item_code;
+			row.batch_no = data.batch_no;
+			return this.set_item(row, data.item_code).then(() => row);
+		}
+
+		set_item(target, itemCode) {
+			setItemCalls += 1;
+			target.item_code = itemCode;
+			target.qty += 1;
+			target.stock_qty = target.qty;
+			return Promise.resolve();
+		}
+
+		clean_up() {
+			cleanupCalls += 1;
+		}
+
+		play_fail_sound() {}
+	};
+	const frm = { doc: { doctype: "Sales Invoice", items: [row] } };
+	context = loadOperationalUOM({ scannerClass });
+	installFormatter(context, 2);
+	context.stock_additional.operational_uom.install_scanner_adapter(frm);
+	const scanner = new context.erpnext.utils.BarcodeScanner({ frm });
+
+	await assert.rejects(scanner.process_scan());
+	assert.equal(updateTableCalls, 0);
+	assert.equal(setItemCalls, 0);
+	assert.equal(cleanupCalls, 1);
+	assert.deepEqual(row, snapshot);
 });
 
 test("concurrent identical barcode scans consume one explicit token per row", async () => {
@@ -2360,8 +2581,8 @@ test("scanner row ownership keeps a same-item non-barcode scan automatic", async
 				barcode: null,
 				uom: null,
 				warehouse: "Stores - C",
-				qty: 1,
-				stock_qty: 1,
+				qty: 12,
+				stock_qty: 12,
 				conversion_factor: 1,
 			};
 			rows.push(row);
@@ -2818,6 +3039,213 @@ test("overlapping scans keep barcode and batch markers on their own rows", async
 	assert.equal(state.explicitRows.has(batchRow.name), false);
 	assert.equal(state.explicitRows.has(barcodeRow.name), true);
 	assert.equal(state.automaticRows.has(barcodeRow.name), false);
+});
+
+test("scanner restores batch UOM and physical quantity after delayed price-list overwrite", async () => {
+	let context;
+	let pendingOverwrite;
+	let releaseOverwrite;
+	const scannerClass = class BarcodeScanner {
+		constructor({ frm }) {
+			this.frm = frm;
+			this.items_table_name = "items";
+		}
+
+		update_table(data) {
+			const row = {
+				name: "ROW-DELAYED-PRICE-LIST",
+				doctype: "Sales Invoice Item",
+				__islocal: true,
+				item_code: null,
+				batch_no: null,
+				uom: null,
+				conversion_factor: 1,
+				qty: 0,
+				stock_qty: 0,
+			};
+			this.frm.doc.items = [row];
+
+			return Promise.resolve()
+				.then(() => this.set_barcode(row, data.barcode))
+				.then(() => this.set_item(row, data.item_code, data.barcode, data.batch_no))
+				.then(() => this.set_batch_no(row, data.batch_no))
+				.then(() => this.clean_up())
+				.then(() => this.set_barcode_uom(row, data.uom))
+				.then(() => {
+					row.conversion_factor = data.conversion_factor;
+					row.qty = 1;
+					row.stock_qty = data.conversion_factor;
+					pendingOverwrite = new Promise((resolve) => {
+						releaseOverwrite = () => {
+							Object.assign(row, {
+								batch_no: null,
+								uom: "Nos",
+								conversion_factor: 1,
+								stock_qty: 1,
+							});
+							resolve();
+						};
+					});
+					return row;
+				});
+		}
+
+		set_barcode(row, barcode) {
+			row.barcode = barcode;
+		}
+
+		set_item(row, itemCode) {
+			return context.frappe.model.set_value(row.doctype, row.name, {
+				item_code: itemCode,
+				qty: 1,
+			});
+		}
+
+		set_batch_no(row, batchNo) {
+			return context.frappe.model.set_value(row.doctype, row.name, { batch_no: batchNo });
+		}
+
+		clean_up() {}
+
+		set_barcode_uom(row, uom) {
+			return context.frappe.model.set_value(row.doctype, row.name, { uom });
+		}
+	};
+	context = loadOperationalUOM({ scannerClass });
+	context.frappe.model = {
+		set_value: async (_doctype, _name, values) => {
+			Object.assign(context.frappe.get_doc("Sales Invoice Item", "ROW-DELAYED-PRICE-LIST"), values);
+		},
+	};
+	context.frappe.get_doc = (_doctype, name) => context.frm?.doc.items.find((row) => row.name === name);
+	context.frappe.after_server_call = async () => {
+		if (pendingOverwrite) {
+			const pending = pendingOverwrite;
+			pendingOverwrite = undefined;
+			releaseOverwrite();
+			await pending;
+		}
+	};
+	const frm = {
+		doc: { doctype: "Sales Invoice", items: [] },
+		cscript: {},
+	};
+	context.frm = frm;
+	context.stock_additional.operational_uom.install_transaction_adapter(frm);
+	context.stock_additional.operational_uom.install_scanner_adapter(frm);
+	const scanner = new context.erpnext.utils.BarcodeScanner({ frm });
+
+	const row = await scanner.update_table({
+		item_code: "ITEM-1",
+		batch_no: "BATCH-1",
+		uom: "Pair",
+		conversion_factor: 2,
+	});
+	await context.frappe.after_server_call();
+
+	assert.deepEqual(
+		{
+			batch_no: row.batch_no,
+			uom: row.uom,
+			conversion_factor: row.conversion_factor,
+			qty: row.qty,
+			stock_qty: row.stock_qty,
+		},
+		{
+			batch_no: "BATCH-1",
+			uom: "Pair",
+			conversion_factor: 2,
+			qty: 1,
+			stock_qty: 2,
+		},
+	);
+});
+
+test("batch scans restore their stock increment when the batch price handler is still pending", async () => {
+	let context;
+	let releaseBatchHandler;
+	const scannerClass = class BarcodeScanner {
+		constructor({ frm }) {
+			this.frm = frm;
+			this.items_table_name = "items";
+		}
+
+		update_table(data) {
+			const row = {
+				name: "ROW-PENDING-BATCH-HANDLER",
+				doctype: "Sales Invoice Item",
+				__islocal: true,
+				item_code: null,
+				batch_no: null,
+				uom: null,
+				conversion_factor: 1,
+				qty: 0,
+				stock_qty: 0,
+			};
+			this.frm.doc.items = [row];
+
+			return Promise.resolve()
+				.then(() => this.set_item(row, data.item_code))
+				.then(() => this.set_batch_no(row, data.batch_no))
+				.then(() => this.set_barcode_uom(row, data.uom))
+				.then(() => row);
+		}
+
+		set_item(row, itemCode) {
+			row.item_code = itemCode;
+			row.qty = 1;
+			row.stock_qty = 1;
+			return Promise.resolve(1);
+		}
+
+		set_batch_no(row, batchNo) {
+			row.batch_no = batchNo;
+			return new Promise((resolve) => {
+				releaseBatchHandler = resolve;
+			});
+		}
+
+		set_barcode_uom(row, uom) {
+			row.uom = uom;
+			row.conversion_factor = 2;
+			return Promise.resolve();
+		}
+	};
+	const frm = { doc: { doctype: "Sales Invoice", items: [] } };
+	context = loadOperationalUOM({ scannerClass });
+	context.stock_additional.operational_uom.install_scanner_adapter(frm);
+	const scanner = new context.erpnext.utils.BarcodeScanner({ frm });
+	const scan = scanner.update_table({
+		item_code: "ITEM-PENDING-BATCH-HANDLER",
+		batch_no: "BATCH-PENDING-BATCH-HANDLER",
+		uom: "Pair",
+		conversion_factor: 2,
+	});
+
+	let settled = false;
+	scan.then(() => {
+		settled = true;
+	});
+	await new Promise((resolve) => setTimeout(resolve, 10));
+	assert.equal(settled, false);
+	releaseBatchHandler();
+	const row = await scan;
+	assert.deepEqual(
+		{
+			batch_no: row.batch_no,
+			uom: row.uom,
+			conversion_factor: row.conversion_factor,
+			qty: row.qty,
+			stock_qty: row.stock_qty,
+		},
+		{
+			batch_no: "BATCH-PENDING-BATCH-HANDLER",
+			uom: "Pair",
+			conversion_factor: 2,
+			qty: 0.5,
+			stock_qty: 1,
+		},
+	);
 });
 
 test("scan_api_call preserves core context and injects the selected warehouse", async () => {

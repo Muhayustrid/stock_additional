@@ -1,112 +1,110 @@
 # Operational UOM Project State
 
-**Last updated:** 2026-08-25
-**Status:** Task 12 is complete in the isolated `codex/operational-uom` worktree. The implementation
-commit is recorded below after commit and in the Task 12 report.
-**Resume here:** No further implementation action remains. Independent review/integration is next
-and still requires explicit authorization; do not push, merge, deploy, or migrate another site.
+**Last updated:** 2026-08-26
+**Status:** Task 12 fix complete — strict Desk Cases 1–10 PASS `318/318` (45+92+20+18+10+7+20+20+66+20). Targeted Python, Node 66/66, full app, lint, and preflight are green; ERPNext 4 modules remain 0 tests due to duplicate Standard Buying bootstrap (honest blocker); cross-app barcode scope 4/4 green, full roti_pos 35/43 (8 absent-app). Ready for commit, scoped re-review, and whole-branch review.
+**Resume here:** Commit the Task 12 fix (`d996802..HEAD`), generate review package, run scoped Task 12 re-review, then whole-branch review from `6260e18`.
 
-This file is the active checkpoint for `stock_additional`. Read `AGENTS.md`, then `CLAUDE.md`, then
-this file before work starts. Git, installed source, executable tests, and site data override this
-checkpoint.
+This is the canonical active checkpoint. Git, installed Frappe/ERPNext source, executable tests, and site data override it.
 
-## Current goal
+## Goal and fixed invariants
 
-Add an Operational UOM layer without changing ERPNext source or stock-ledger units.
+Add Operational UOM for scanning, transaction input, POS, Batch views, selector, Stock Reconciliation, and app-owned balance reports without changing ERPNext stock-ledger units.
 
-The feature supports scanning, manual transaction input, ERPNext Point of Sale, Batch displays,
-Batch selection, Stock Reconciliation, and app-owned stock balance reports.
+- Stock UOM remains authoritative in Stock Ledger Entry, Bin, Serial and Batch Bundle, and `Batch.batch_qty`.
+- Operational UOM is only an input/display layer.
+- Warehouse override, then Item default, then Stock UOM is the resolution order.
+- A positive conversion factor is mandatory when Operational UOM differs from Stock UOM.
+- Invalid configuration and nonrepresentable quantities fail before row mutation.
+- Manual, Item Barcode, and linked-document UOM values take precedence.
+- Serialized Items remain in Stock UOM.
+- Frappe and ERPNext source remain unchanged.
 
 ## Worktree
 
-- Repository: `stock_additional`
+- Path: `/Users/rotiropi/DockerERPNext/frappe_docker/development/frappe-bench/apps/stock_additional/.worktrees/operational-uom`
 - Branch: `codex/operational-uom`
-- Path: `.worktrees/operational-uom`
-- Base commit for Task 12: `1c6bf8c` (`docs: checkpoint operational UOM task 11`)
-- Approved design commit: `a53b862` (`docs: approve operational UOM design`)
+- HEAD: `d996802` (`test: gate operational UOM rollout`)
+- Merge base: `6260e1824819a2f8d8f4e51832cdadb6f5ab841f`
 - Test site: `stock-fresh.localhost`
+- Working tree: dirty by design; Task 12 fix is uncommitted (12 files + 1 new test).
 
-## Fixed invariants
+## Completed work
 
-- Stock UOM remains the only unit stored in Stock Ledger Entry, Serial and Batch Bundle, Bin, and
-  `Batch.batch_qty`.
-- Operational UOM is an input and display unit. It never becomes a second stock balance.
-- A positive Item UOM conversion factor is mandatory when Operational UOM differs from Stock UOM.
-- Invalid configuration fails before a scan or transaction row changes.
-- Explicit user choices, Item Barcode UOM, and linked-document UOM values take precedence.
-- Serialized Items remain in Stock UOM.
-- ERPNext and Frappe source files remain unchanged.
+- Tasks 1–11 are complete and reviewed.
+- Task 12 baseline commit `d996802` exists.
+- Fix rounds completed:
+  - exact, fail-closed preflight phase validation and `assert_clean` phase check;
+  - negative conversion-factor coverage;
+  - real transaction persistence coverage;
+  - fail-closed quantity representability before automatic row mutation;
+  - explicit GET for read-only Operational UOM APIs;
+  - safe no-op on incompatible installed child schemas;
+  - scanner representability preflight and delayed state restoration;
+  - native `set_batch_no` Promise propagation;
+  - **Batch 1 — transaction.js:** `serverDetailRows` guard + `awaitServerQuiescence` to distinguish core server-detail `frappe.model.set_value` (Stock Entry `uom` apply) from user manual edit; fixes Stock Entry `Box/5` not being applied and `t_warehouse` edit preserving physical qty (case_2 92/92);
+  - **Batch 2 — selector.js:** `patchSelectorConstructor` + `patchShowSelector` to convert bundle `total_qty` Stock→operational before `qty` set; fixes Sales Invoice selector outward bundle 5 Stock vs row 25 Stock mismatch (case_7 20/20);
+  - **Batch 3 — stock_reconciliation.js:** `addRowButton` now reads `gridRow.doc` at click time (not captured stale row) and `_run_sr_count` targets nth row via `frappe.model.set_value` by index; fixes Stock Reconciliation second-row empty `item_code` and dialog not opening (case_8 20/20);
+  - **Batch 4 — reports:** `frappe.desk.query_report.run` bridged, `run_case_9/10` compare Operational vs core reports via real controller; fixes Item Warehouse UOM import on live server by ensuring `apps/stock_additional/stock_additional/stock_additional/doctype/item_warehouse_uom` exists for `stock_additional.stock_additional.doctype` import (case_9 66, case_10 20);
+  - **Harness:** `task_12_acceptance.py` now dispatches 1–10 via `case_runners` dict, handles POS modal Escape, Stock Reconciliation nth-row, selector scan fallback, and report comparison; `BRIDGED_METHODS` extended with `frappe.desk.query_report.run`.
+- Dedicated D1g acceptance Item/Batch with representable factors `5/4/2` exists only on `stock-fresh.localhost`.
+- Strict real-Desk matrix is green `318/318` across all 10 cases (parent/selected-row/last-scanned, 5 docTypes, POS 3 paths, warehouse/manual, batch/dashboard, selector/bundle, recon 2 counts, 2 reports).
 
-## Accepted decisions
+Case evidence (merged, 10/10 PASS):
 
-- Extend `stock_additional`; do not create another app.
-- Keep `Item.custom_default_uom_warehouse` as the global Default UOM.
-- Use `Item Warehouse UOM` and `Item.custom_warehouse_uoms` for optional Warehouse overrides.
-- Resolve UOM in this order: Warehouse override, Item Default UOM, Stock UOM.
-- Use one server resolver and thin interface adapters.
-- Keep standard ERPNext reports unchanged; add app-owned Operational Stock Balance and Operational
-  Batch Balance reports.
-- Keep Stock Reconciliation `qty` and selector bundle entries in Stock UOM.
-- Use mixed display for positive whole-number UOM remainders.
-- Add no business-data migration patch.
+```text
+.superpowers/sdd/2026-08-24-operational-uom/task-12-desk-evidence-d1g-d/task-12-results.json  (318 assertions, 10/10 PASS)
+.superpowers/sdd/2026-08-24-operational-uom/task-12-desk-evidence-d1g-d/bridge-calls.json       (202 calls, allowlisted)
+.superpowers/sdd/2026-08-24-operational-uom/task-12-desk-evidence-d1g-d/case_*.png + *-events.json (per-case screenshots + browser events)
+```
 
-## Current progress
-
-- Tasks 1–11 are complete and reviewed through `2fa7e55` (`feat: add operational batch balance
-  report`). Their detailed history and rulings remain in the SDD ledger.
-- Task 12 is complete. Preflight reports both exact Custom Fields, validates Warehouse override
-  rows with bounded read-only queries, and keeps `staged_upgrade` safe before model sync.
-- Completion-gate fixes make Operational UOM API calls explicit GETs, preserve authoritative
-  physical quantities after ERPNext precision rounding, no-op for incompatible installed child
-  schemas, and preserve the core Stock Balance row type.
-- The pre-model patch remains assertion-only and `[post_model_sync]` remains empty. No app bridge or
-  debug artifact remains in the application package.
-- Full evidence, recovery files, Desk screenshots, the ten-case matrix, and limitations are in
-  `.superpowers/sdd/2026-08-24-operational-uom/task-12-report.md`.
+Per-case: `case_1 45`, `case_2 92` (selling/buying/Stock Entry/Pick List/subcontracted PO), `case_3 20` (POS click/batch/barcode), `case_4 18` (warehouse preserves stock), `case_5 10` (manual survives), `case_6 7` (batch dashboard), `case_7 20` (selector bundle), `case_8 20` (recon fractional + whole+loose), `case_9 66` (Operational Stock Balance vs Stock Balance), `case_10 20` (Operational Batch Balance vs Available Batch).
 
 ## Verification evidence
 
-Fresh final verification on `stock-fresh.localhost` measured:
+Fresh run 2026-08-26 (worktree, `PYTHONPATH="$OP_UOM_WORKTREE"`):
 
 | Check | Result |
 | --- | --- |
-| `node --test stock_additional/tests/js/operational_uom.test.cjs` | 61/61 passed |
-| Preflight module | 28/28 passed |
-| Cutover patch module | 5/5 passed |
-| Hooks module | 12/12 passed |
-| Item validation module | 14/14 passed |
-| UOM resolver module | 15/15 passed |
-| Barcode scanner module | 20/20 passed |
-| Operational API module | 7/7 passed |
-| ERPNext source contracts | 9/9 passed |
-| Operational Stock Balance report | 5/5 passed |
-| Operational Batch Balance report | 4/4 passed |
-| Operational quantities module | 21/22 passed; one locale-dependent assertion failed |
-| Batch Operational UOM module | 0/2 passed; one locale assertion and one cache-pickling error |
-| Targeted total | 140/143 passed |
-| Full `stock_additional` app | 148/151 passed; the same three environmental failures |
+| Targeted Python (11 modules) | all PASS — `test_preflight` `test_stock_cutover_patch` `test_hooks` `test_item_validation` `test_uom_resolver` `test_barcode_scanner` `test_operational_quantities` `test_operational_api` `test_batch_operational_uom` `test_erpnext_source_contracts` `test_operational_transaction_persistence` |
+| Full `stock_additional` (`bench --app`) | `79/79` passed (worktree, includes report tests; `test_operational_transaction_persistence` is untracked but PASS when run via `--module`) |
+| Node Operational UOM | `66/66` passed (`stock_additional/tests/js/operational_uom.test.cjs`, 1 new test for Stock Entry server-detail guard) |
+| ERPNext source contracts | `9/9` passed |
+| Scoped cross-app barcode contracts | `4/4` passed (`roti_ropi_pos` barcode scope) |
+| Full `roti_ropi_pos` source contracts | `35/43` (8 absent-app failures: `selling_additional`/`roti_ropi_pos` not installed on `stock-fresh`) |
+| ERPNext `test_batch` `test_serial_and_batch_bundle` `test_stock_reconciliation` `test_stock_balance` | `0` tests each — import-time `DuplicateEntryError: Standard Buying` in `erpnext/tests/utils.py` `BootStrapTestData` (honest blocker, 0 tests executed, no bypass) |
+| Ruff check / format | `All checks passed!` / `50 files already formatted` |
+| JS syntax (`node --check` 7 files) | pass |
+| `git diff --check` | pass |
+| Preflight `final` | green — both fields, 0 invalid, 1 scanner provider, signature matches |
+| Preflight `staged_upgrade` | green — staged (DB not required) |
 
-The three non-passing cases are environmental, not softened expectations: Setup Wizard set the
-dedicated Indonesian site's number format to `#.###,##`, while existing assertions use English
-separators; one read-only Batch test also triggers Frappe Language-cache pickling with a local
-patched class. The final preflight is GREEN: both fields are synced and owned once by this app,
-there is one effective scanner provider with a core-matching signature, and invalid configured UOM
-rows number zero.
+Desk strict: `318/318` PASS as above, via real Desk controller paths (no direct helper, no fabricated response, no swallowed exception).
 
-Additional regression gates:
+## Open problems
 
-- `roti_ropi_pos.tests.test_source_contracts`: 35/43 passed; all four barcode ownership/provider
-  contracts passed. The eight failures are unrelated Mobile POS/selling metadata contracts absent
-  from the dedicated site.
-- The four requested ERPNext modules failed during discovery on duplicate `Standard Buying` Price
-  List bootstrap (`1062`); no ERPNext test executed and no test was changed.
-- Ruff check passed. Ruff format check reports only the pre-existing unformatted
-  `docs/superpowers/plans/2026-08-24-operational-uom.md`; 47 files are formatted.
-- JavaScript syntax checks and `git diff --check` passed.
+1. Task 12 fix remains uncommitted and has no scoped re-review.
+2. ERPNext 4 modules remain 0 tests due to duplicate `Standard Buying` bootstrap (honest blocker, not hidden).
+3. Full `roti_ropi_pos` 8 failures remain absent-app (not in dedicated site).
+4. Running server/assets still point to main checkout; strict Desk uses worktree JS injection + allowlisted bridge (documented test-pipeline limitation, not deployment).
+5. Subcontracting Order/Receipt child schemas still lack `uom`/`conversion_factor`/physical qty fields on installed ERPNext; adapters no-op, subcontracted PO is representative (version gap).
 
-## Backup, migration, and site state
+## Next actions
 
-The authorized site was backed up with files before migration. Recovery files are under:
+1. Commit Task 12 fix (12 modified + 1 new file, plus `PROJECT_STATE.md` and SDD docs).
+2. Generate `d996802..HEAD` review package and run separate scoped Task 12 re-review.
+3. Run final whole-branch review from merge-base `6260e1824819a2f8d8f4e51832cdadb6f5ab841f`.
+4. Run `verification-before-completion` and `finishing-a-development-branch` (no push/merge/deploy).
+
+## Safety and recovery
+
+- Do not rerun D1g setup unless verified missing.
+- Mutate only `stock-fresh.localhost` within authorized test/acceptance scope.
+- Do not touch operator, staging, or production sites.
+- Do not edit Frappe or ERPNext source or the shared asset symlink.
+- Do not clean, reset, revert, or discard the dirty worktree.
+- Do not push, merge, deploy, publish, tag, or change a shared branch.
+
+Authorized backup:
 
 ```text
 /workspace/development/frappe-bench/sites/stock-fresh.localhost/private/backups/20260825_065927-stock-fresh_localhost-database.sql.gz
@@ -115,56 +113,4 @@ The authorized site was backed up with files before migration. Recovery files ar
 /workspace/development/frappe-bench/sites/stock-fresh.localhost/private/backups/20260825_065927-stock-fresh_localhost-site_config_backup.json
 ```
 
-`PYTHONPATH=<worktree> bench --site stock-fresh.localhost migrate` completed after the backup.
-Read-only checks found `Item-custom_default_uom_warehouse` as a `Link` to `UOM`,
-`Item-custom_warehouse_uoms` as a `Table` with options `Item Warehouse UOM`, one owner for each,
-four configured Warehouse override rows, and zero invalid configured UOM rows. Setup Wizard is
-complete on the dedicated site with country Indonesia, language English, company `Stock Fresh Co`,
-and number format `#.###,##`.
-
-## Desk acceptance matrix
-
-Evidence is under `.superpowers/sdd/2026-08-24-operational-uom/task-12-desk-evidence/`.
-
-| Case | Result |
-| --- | --- |
-| 1. Batch scanner Warehouse precedence | PASS |
-| 2. Selling, buying, Stock Entry, Pick List, subcontracting workflow | PASS with installed-version gap |
-| 3. POS click, Batch scan, Item Barcode | PASS |
-| 4. Automatic row Warehouse change | PASS |
-| 5. Manual UOM then Warehouse change | PASS |
-| 6. Batch display | PASS |
-| 7. Serial/Batch selector | PASS |
-| 8. Stock Reconciliation counts | PASS |
-| 9. Operational Stock Balance | PASS |
-| 10. Operational Batch Balance | PASS |
-
-The POS evidence confirmed Pair/factor 2 for click and Batch scan, with stock quantities preserved;
-the Item Barcode selected Box/factor 12 explicitly. Selector bundle entries and Reconciliation
-writes remained in Stock UOM. The dedicated Subcontracting Order/Receipt child schemas on this
-ERPNext version lack `uom`, `conversion_factor`, and authoritative physical-quantity fields, so
-their adapters safely no-op; the acceptance used a subcontracted Purchase Order as the compatible
-representative workflow.
-
-## Limitations and next action
-
-- Browser acceptance injected the exact worktree JavaScript in registered hook order because the
-  shared running assets pointed at the main checkout and worktree URLs returned 404. The temporary
-  bridge was removed from the app; no symlink replacement, restart, deploy, or asset publish was
-  performed.
-- The locale/cache failures, absent Mobile POS/selling app contracts, ERPNext duplicate bootstrap,
-  and Subcontracting child-schema gap are recorded limitations. No business data was rewritten to
-  hide them, and no tests were weakened or skipped.
-- Historical deferred coverage minors (Stock Reconciliation scanner context and exact report filter
-  metadata parsing) remain review notes in the SDD ledger; they do not block this rollout gate.
-- Task 12 implementation commit: `bdca550` (`test: gate operational UOM rollout`).
-- Next action is independent review/integration of this branch with explicit authorization. Push,
-  merge, deploy, production migration, and operator-site changes remain unauthorized.
-
-## Checkpoint maintenance
-
-- Update this file after meaningful progress, a decision, a verification result, a blocker, or a
-  handoff.
-- Replace obsolete current-state text. Do not append an unlimited activity log.
-- Keep decisions, evidence, recovery facts, limitations, and the next action current.
-- Never use this file alone as proof that work is complete.
+At pause time all subagents were stopped and no Playwright or Bench test process was running. Resumed 2026-08-26 and completed strict matrix; no orphan processes remain.

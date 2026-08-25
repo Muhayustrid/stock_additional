@@ -3,6 +3,7 @@ import unittest
 from unittest.mock import patch
 
 import frappe
+from frappe.utils.number_format import NumberFormat
 
 from stock_additional.quantities import (
 	calculate_count_stock_qty,
@@ -28,7 +29,13 @@ def resolved(
 
 
 def format_at_precision(stock_qty, resolution, precision=3):
-	with patch("stock_additional.quantities.frappe.get_precision", return_value=precision):
+	with (
+		patch("stock_additional.quantities.frappe.get_precision", return_value=precision),
+		patch(
+			"frappe.utils.data.get_number_format",
+			return_value=NumberFormat.from_string("#,###.##"),
+		),
+	):
 		return format_operational_qty(stock_qty, resolution)
 
 

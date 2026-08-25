@@ -95,8 +95,8 @@ in the same edit, with a stated reason.
 - `before_install` guards installation order.
 - Exactly one `override_whitelisted_methods` entry: `erpnext.stock.utils.scan_barcode`.
 - Exactly one `doc_events` entry: `Item.validate`.
-- Exactly one `fixtures` entry: a Custom Field filtered by exact name
-  `Item-custom_default_uom_warehouse`.
+- Exactly two `fixtures` entries: Custom Fields filtered by exact names
+  `Item-custom_default_uom_warehouse` and `Item-custom_warehouse_uoms`.
 
 **One active provider per moved hook.** The design requires it (§5) and a test enumerates providers
 across every installed app. Installed-app order must never be what selects behaviour. Never register
@@ -222,6 +222,12 @@ CodeGraph output alone — read installed Frappe and ERPNext source for that.
 5. Record the current goal, completed work, evidence, open problems, and next action.
 6. Replace obsolete status instead of appending an unbounded history.
 7. Compress old progress when the file grows. Keep decisions, evidence, blockers, and recovery facts.
+
+The paused Operational UOM project also has a task-specific handoff at
+`docs/superpowers/reports/2026-08-25-operational-uom-pause-handoff.md`. When resuming that project,
+read it after `PROJECT_STATE.md`; it records the dirty-worktree inventory, strict Desk evidence,
+known blockers, and exact remaining completion gates. Update or remove this reference when Task 12
+is completed.
 
 Git, tests, and the live site override every checkpoint. Correct `PROJECT_STATE.md` when verified
 evidence conflicts with it. Use `../roti_ropi_pos/PROJECT_STATE.md` as the historical checkpoint for

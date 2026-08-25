@@ -23,6 +23,29 @@ frappe.provide("stock_additional.operational_uom");
 		);
 	}
 
+	function isAutomaticBatchData(data, frm) {
+		return Boolean(
+			data?.item_code &&
+			data?.batch_no &&
+			data?.uom &&
+			!data?.barcode &&
+			!data?.has_serial_no &&
+			!data?.serial_no &&
+			frm?.doctype !== "Stock Reconciliation" &&
+			frm?.doc?.doctype !== "Stock Reconciliation",
+		);
+	}
+
+	function physicalQuantity(row) {
+		const fieldname = row?.doctype === "Stock Entry Detail" ? "transfer_qty" : "stock_qty";
+		const physical = Number(row?.[fieldname]);
+		if (Number.isFinite(physical)) return physical;
+
+		const quantity = Number(row?.qty);
+		const factor = Number(row?.conversion_factor);
+		return Number.isFinite(quantity) && Number.isFinite(factor) ? quantity * factor : null;
+	}
+
 	function releaseScan(scan) {
 		if (scan.token) state.releasePendingExplicitItemCode?.(scan.token);
 	}
@@ -113,6 +136,7 @@ frappe.provide("stock_additional.operational_uom");
 			prototype.update_table = function (data) {
 				const scan = {
 					data: data || {},
+					physicalQuantity: null,
 					token: hasExplicitBarcodeData(data)
 						? state.reservePendingExplicitItemCode?.(data.item_code)
 						: undefined,
@@ -123,6 +147,29 @@ frappe.provide("stock_additional.operational_uom");
 					invocationScans.delete(receiver);
 					releaseScan(scan);
 				};
+				const factor = Number(data?.conversion_factor);
+				const isStockReconciliation =
+					this.frm?.doctype === "Stock Reconciliation" ||
+					this.frm?.doc?.doctype === "Stock Reconciliation";
+				if (
+					data?.item_code &&
+					data?.batch_no &&
+					data?.uom &&
+					!data?.barcode &&
+					!data?.has_serial_no &&
+					!data?.serial_no &&
+					!isStockReconciliation &&
+					hasPositiveConversionFactor(factor) &&
+					typeof state.physicalQuantityIsRepresentable === "function" &&
+					!state.physicalQuantityIsRepresentable(1, factor)
+				) {
+					cleanup();
+					return Promise.reject(
+						new Error(
+							"Physical quantity cannot be represented at the configured quantity precision.",
+						),
+					);
+				}
 
 				let result;
 				try {
@@ -133,7 +180,48 @@ frappe.provide("stock_additional.operational_uom");
 				}
 
 				if (result && typeof result.finally === "function") {
-					return result.finally(cleanup);
+					return result
+						.then(async (row) => {
+							const quantity = Number(row?.qty);
+							const automaticPhysicalQuantity = Number(scan.physicalQuantity);
+							if (typeof globalThis.frappe?.after_server_call === "function") {
+								await globalThis.frappe.after_server_call();
+							}
+
+							if (
+								!row ||
+								!Number.isFinite(quantity) ||
+								this.frm?.doctype === "Stock Reconciliation" ||
+								this.frm?.doc?.doctype === "Stock Reconciliation"
+							) {
+								return row;
+							}
+
+							const factor = Number(data?.conversion_factor);
+							const ownsUOM = scan.token
+								? state.explicitRows.has(row.name)
+								: state.automaticRows.has(row.name);
+							if (data?.batch_no && ownsUOM) row.batch_no = data.batch_no;
+							if (
+								data?.uom &&
+								Number.isFinite(factor) &&
+								factor > 0 &&
+								ownsUOM
+							) {
+								row.uom = data.uom;
+								row.conversion_factor = factor;
+								const physicalField = row.doctype === "Stock Entry Detail" ? "transfer_qty" : "stock_qty";
+								if (frappe.meta?.has_field?.(row.doctype, physicalField)) {
+									const physical = Number.isFinite(automaticPhysicalQuantity) && automaticPhysicalQuantity > 0
+										? automaticPhysicalQuantity
+										: quantity * factor;
+									row.qty = physical / factor;
+									row[physicalField] = physical;
+								}
+							}
+							return row;
+						})
+						.finally(cleanup);
 				}
 				cleanup();
 				return result;
@@ -153,7 +241,11 @@ frappe.provide("stock_additional.operational_uom");
 		const originalSetBatchNo = prototype.set_batch_no;
 		if (originalSetBatchNo) {
 			prototype.set_batch_no = function (row, batchNo) {
+				const invocation = invocationScans.get(this);
 				if (batchNo && isWeakKey(row)) rowScans.set(row, { batch_no: batchNo });
+				if (isAutomaticBatchData(invocation?.data, this.frm)) {
+					invocation.physicalQuantity = physicalQuantity(row);
+				}
 				return originalSetBatchNo.apply(this, arguments);
 			};
 		}

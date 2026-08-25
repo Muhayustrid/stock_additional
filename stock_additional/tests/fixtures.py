@@ -35,13 +35,16 @@ def custom_uom() -> str:
 	return ensure_uom(CUSTOM_UOM)
 
 
-def warehouse() -> str:
+def warehouse(company: str | None = None) -> str:
 	"""Return a leaf Warehouse, reusing configured site data when available."""
-	existing = frappe.db.get_value("Warehouse", {"is_group": 0}, "name")
+	filters = {"is_group": 0}
+	if company:
+		filters["company"] = company
+	existing = frappe.db.get_value("Warehouse", filters, "name")
 	if existing:
 		return existing
 
-	company = frappe.db.get_value("Company", {}, "name")
+	company = company or frappe.db.get_value("Company", {}, "name")
 	parent = frappe.db.get_value("Warehouse", {"is_group": 1}, "name")
 	warehouse_doc = frappe.get_doc(
 		{
