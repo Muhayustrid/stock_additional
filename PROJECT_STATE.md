@@ -1,8 +1,8 @@
 # Operational UOM Project State
 
 **Last updated:** 2026-08-25
-**Status:** Tasks 1–10 of 12 are complete and independently reviewed. The app-owned Operational Stock Balance preserves core report values and adds bounded Operational UOM enrichment.
-**Resume here:** Continue the canonical SDD loop with Task 11 after the Task 10 checkpoint commit.
+**Status:** Tasks 1–11 of 12 are complete and independently reviewed. Both app-owned Operational UOM balance reports preserve core values and use bounded bulk enrichment.
+**Resume here:** Continue the canonical SDD loop with Task 12 after the Task 11 checkpoint commit.
 
 This file is the active checkpoint for `stock_additional`. Read `AGENTS.md`, then `CLAUDE.md`, then
 this file before work starts. Git, installed source, executable tests, and site data override this
@@ -80,12 +80,15 @@ Batch selection, Stock Reconciliation, and app-owned stock balance reports.
   Scoped re-review passed all three findings with no new breakage.
 - Task 10 complete: `2982bfc` adds Operational Stock Balance; `6cca443` strips forbidden core
   alternate-UOM flags without mutating caller filters. Scoped re-review passed.
+- Task 11 complete: `2fa7e55` adds Operational Batch Balance with exact core compatibility,
+  metadata/filter parity, preserved core rows, and one bounded bulk resolver call. Review passed
+  without findings.
 - Installed Frappe required two minimal additions omitted by the plan snippet: the conventional
   child controller module and `"doctype": "Custom Field"` on the new fixture record.
 - The plan-specific SDD ledger records the complete task/interface conflict table and all autonomous
   rulings at `.superpowers/sdd/2026-08-24-operational-uom/progress.md`.
-- Tasks 11–12 remain and must continue serially with a fresh implementer and independent review per
-  task.
+- Task 12 remains and must use a fresh implementer, independent review, and the complete sequential
+  migration/regression/Desk acceptance gate.
 
 ## Verification evidence
 
@@ -214,6 +217,16 @@ Task 10 verification:
   flags or have their filter object mutated.
 - Report migration and live Desk comparison remain in Task 12.
 
+Task 11 verification:
+
+- RED failed 4 missing report/package tests and 1 installed-core source contract.
+- GREEN passed report 4/4, source contracts 9/9, quantity helpers 22/22, and resolver 15/15,
+  plus Ruff, format, JS syntax, and diff checks.
+- Tests prove core row preservation, Warehouse-specific resolution, one deduplicated bulk call,
+  compatibility failure before conversion, exact metadata/filter parity, and installed-core import,
+  return-shape, and five-field compatibility.
+- Report migration and live Desk comparison remain in Task 12.
+
 ## Open problems and decisions
 
 - The legacy hook text in `AGENTS.md` still describes one fixture; the approved Operational UOM
@@ -233,10 +246,10 @@ Task 10 verification:
 
 ## Next actions
 
-1. Commit this durable Task 10 checkpoint and generate the Task 11 brief.
-2. Add RED Operational Batch Balance compatibility, preservation, and bulk-query tests.
-3. Implement the app-owned report adapter without changing standard ERPNext report values.
-4. Run Task 11 focused checks; commit, package, and independently review Task 11.
+1. Commit this durable Task 11 checkpoint and generate the Task 12 brief.
+2. Extend preflight with cold-schema-safe staged checks and final synced-schema/data checks using TDD.
+3. Back up and migrate only `stock-fresh.localhost`, then run every sequential targeted/full/cross-app regression and Ruff gate.
+4. Complete the ten-case Desk acceptance matrix, commit Task 12, package, and independently review it.
 
 ## Checkpoint maintenance
 
