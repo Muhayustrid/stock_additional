@@ -44,13 +44,15 @@ Installed Frappe and ERPNext source, plus executable tests, outrank all four on 
 - Custom-UOM resolution and conversion-factor validation, including batch default-UOM resolution.
 - The `Item` validation hook that enforces the same rule at save time.
 - Its own fixture, migration preflight, patch, and tests.
+- Its own `Stock Additional` Workspace and Workspace Sidebar, imported only from app JSON.
 
 ## What this repository does not own
 
 - Manufacturing behaviour, including Manufacture Stock Entry batch-quantity synchronization. That
   stays with `bakery_manufacturing`.
 - Any selling feature: Price Group and its child DocTypes, walk-in selling, POS past orders.
-- Any Workspace, Workspace Sidebar, or Desk navigation artifact. This app ships none.
+- ERPNext's own `Stock` Workspace or Workspace Sidebar. This app gets its own and never edits
+  ERPNext's navigation.
 - The Mobile POS API, its authorization model, its DTOs, and its error codes. Those belong to
   `roti_ropi_pos` alone.
 - Any DocType of its own. Introducing one is an architecture change and needs approval.
@@ -131,6 +133,13 @@ Migration lifecycle invariants for this repository:
   and the signature matching core. Weakening any conjunct is a regression with its own commit in
   history (`fix(preflight): close the fail-open fixture ownership gate`). Fixture ownership is
   likewise checked positively, not assumed.
+
+## Workspace and sidebar safety
+
+- This app's standard Workspace and Workspace Sidebar records are created by JSON import only.
+- Never create or update either record with `save()` from application code or a patch.
+- Never edit ERPNext's `Stock` Workspace, Workspace Sidebar, or their JSON files.
+- Navigation links may target ERPNext records that this app extends, but ownership stays with ERPNext.
 
 ## Cross-app boundaries
 
@@ -262,8 +271,8 @@ report the conflict rather than resolving it silently.
   documentation-only change does not need a heavyweight independent review.
 - `technical-writing` when creating or substantially editing documentation, plans, runbooks, reports,
   migration notes, or release notes — not for an incidental Markdown line.
-- `ui-design` only when the task genuinely concerns UI or UX. This app ships no Desk asset, so that
-  is rare; where it does apply to Frappe UI, combine it with `frappe-app-dev`.
+- `ui-design` only when the task genuinely concerns UI or UX. This app ships a small standard Desk
+  navigation surface; combine it with `frappe-app-dev` when changing that surface or other Frappe UI.
 
 ### Engineering and workflow skills
 

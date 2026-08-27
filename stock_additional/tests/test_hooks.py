@@ -49,6 +49,7 @@ STOCK_RECONCILIATION_ASSETS = [
 class TestStockHooks(IntegrationTestCase):
 	def test_target_hooks_have_exact_shape(self):
 		hooks = importlib.import_module("stock_additional.hooks")
+		self.assertFalse(hasattr(hooks, "add_to_apps_screen"))
 		self.assertEqual(hooks.required_apps, ["erpnext"])
 		self.assertEqual(
 			hooks.before_install,

@@ -29,6 +29,9 @@ This app is implementation-clean. Preserve unrelated user changes and untracked 
 stage, or clean anything you did not create. Commit, push, migrate, and deploy each need explicit
 approval per `AGENTS.md`, and an approval never generalizes to another task or site.
 
+The app owns its `Stock Additional` Workspace and Workspace Sidebar. Create and update both through
+app JSON import only; never save them from application code or edit ERPNext's `Stock` navigation.
+
 ## Subagents
 
 Give a subagent a narrow task brief plus the relevant slice of the checkpoint. Never paste accumulated
